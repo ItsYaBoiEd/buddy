@@ -29,9 +29,10 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'phone-lib.ps1', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
+    [IO.File]::Copy((Join-Path $fixtures 'record-phone.ps1'), (Join-Path $install 'phone.ps1'))
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
     Copy-Item -LiteralPath (Join-Path $fixtures 'profile') -Destination $profileDir -Recurse
     foreach ($level in 'chat', 'ask', 'full') {
@@ -44,10 +45,54 @@ function Install-App([string]$Name) {
     return $install
 }
 
-function Invoke-Prompts([string[]]$Answers) {
+function Invoke-Prompts([string[]]$Answers, [switch]$PhoneOnly) {
     $file = Join-Path $temp 'answers.json'
     [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $Answers), $utf8)
-    & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'setup.ps1') $file
+    $switches = @()
+    if ($PhoneOnly) { $switches += '-PhoneOnly' }
+    & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'setup.ps1') $file @switches
+}
+
+function Check-ServiceModelDefaults {
+    $install = Install-App 'service model defaults'
+    $providerFile = Join-Path $install 'profile\providers.json'
+    $presets = @(
+        @{name = 'Local preset'; baseURL = $url; model = 'fixture-chat'; keyPage = 'Local preset key page'; note = 'Local preset setup note'}
+        @{name = 'Second preset'; baseURL = "$url/second"; model = 'second-chat'; keyPage = 'Second preset key page'; note = 'Second preset setup note'}
+    )
+    [IO.File]::WriteAllText($providerFile, (ConvertTo-Json -InputObject $presets), $utf8)
+    $settingsFile = Join-Path $env:BUDDY_HOME 'home\buddy-settings.json'
+    $firstAnswers = @('1', $key, 'first-custom', '', '', '1')
+    $out = Invoke-Prompts $firstAnswers
+    Assert-Exit $LASTEXITCODE 0 $out 'save custom model for first preset'
+    $settings = Read-Json $settingsFile
+    Assert ($settings.baseURL -ceq $url -and $settings.model -ceq 'first-custom') 'saved first preset and custom model'
+
+    $offset = $requests.Count
+    $out = Invoke-Prompts @('2', $key, '', '', '', '1')
+    Assert-Exit $LASTEXITCODE 0 $out 'switch to second preset'
+    Assert ($out -ccontains 'PROMPT Model name [second-chat]') "second preset offered: $($out -clike 'PROMPT Model name*')"
+    Check-Probes $offset 'second-chat' '/v1/second'
+    $settings = Read-Json $settingsFile
+    Assert ($settings.baseURL -ceq "$url/second" -and $settings.model -ceq 'second-chat') 'saved second preset and its default model'
+
+    $out = Invoke-Prompts $firstAnswers
+    Assert-Exit $LASTEXITCODE 0 $out 'restore first preset and custom model'
+    $out = Invoke-Prompts @('2', $rejectedKey, '', '3', '1', '', '', '', '', '1')
+    Assert-Exit $LASTEXITCODE 0 $out 'return to saved service after 401'
+    Assert ($out -ccontains "That didn't work: 401 The supplied key is invalid.") 'second service rejected the key'
+    $prompts = @($out -clike 'PROMPT Model name*')
+    Assert ($prompts.Count -eq 2 -and $prompts[1] -ceq 'PROMPT Model name [first-custom]') 'returning to saved URL offers the saved model'
+    $settings = Read-Json $settingsFile
+    Assert ($out[-1] -ceq 'All set.' -and $settings.model -ceq 'first-custom' -and $settings.baseURL -ceq $url) 'finished with the saved service and model'
+
+    $out = Invoke-Prompts @('3', "$url/third", $key, 'third-chat', '', '', '1')
+    Assert-Exit $LASTEXITCODE 0 $out 'switch to a new Other address'
+    $prompts = @($out -clike 'PROMPT Model name*')
+    Assert ($prompts.Count -eq 1 -and $prompts[0] -ceq 'PROMPT Model name') 'new Other address offers a blank model prompt'
+    $settings = Read-Json $settingsFile
+    Assert ($settings.baseURL -ceq "$url/third" -and $settings.model -ceq 'third-chat') 'saved the model entered for Other'
+    Write-Output 'PASS service model defaults: switching presets, returning to the saved URL after a 401, and entering a model for Other.'
 }
 
 function Check-KeenableSetup {
@@ -63,14 +108,14 @@ function Check-KeenableSetup {
     $file = Join-Path $temp 'search key input.txt'
     $argsForSetup = @('-BaseUrl', $url, '-Model', 'fixture-chat', '-KeyFile', $keyFile, '-Level', 'ask', '-NonInteractive')
 
-    $out = Invoke-Prompts @('1', $key, '', '', '')
+    $out = Invoke-Prompts @('1', $key, '', '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'skip optional key on first setup'
     $position = [array]::IndexOf($out, $prompt)
     $levelPosition = [array]::IndexOf($out, 'PROMPT Freedom level [2]')
     Assert ($levelPosition -ge 0 -and $position -gt $levelPosition -and $out[$position + 1] -ceq 'HIDDEN INPUT') 'masked Keenable prompt after freedom level'
     Assert (-not [IO.File]::Exists($installed)) 'skipping on first setup leaves search keyless'
 
-    $out = Invoke-Prompts @('', '', '', '', $invalid, $valid)
+    $out = Invoke-Prompts @('', '', '', '', $invalid, $valid, '1')
     Assert (-not ($out -join ' ').Contains($valid) -and -not ($out -join ' ').Contains($invalid)) 'search key input stays out of console output'
     Assert-Exit $LASTEXITCODE 0 $out 'retry search key then paste'
     $position = [array]::IndexOf($out, $retry)
@@ -81,10 +126,10 @@ function Check-KeenableSetup {
 
     $previous = $valid + [Environment]::NewLine
     [IO.File]::WriteAllText($installed, $previous, $utf8)
-    $out = Invoke-Prompts @('', '', '', '', '')
+    $out = Invoke-Prompts @('', '', '', '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'skip with an installed search key'
     Assert ($out -ccontains $prompt -and [IO.File]::ReadAllText($installed) -ceq $previous) 'skipping preserves the installed search key byte for byte'
-    $out = Invoke-Prompts @('', '', '', '', 'clear')
+    $out = Invoke-Prompts @('', '', '', '', 'clear', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'clear search key interactively'
     Assert (-not [IO.File]::Exists($installed)) 'clear removes the installed search key'
 
@@ -123,12 +168,23 @@ function Read-Config {
     return $reader.DeserializeObject([IO.File]::ReadAllText((Join-Path $config 'opencode.json')))
 }
 
+function Assert-ThinkingDisabled($TemplateOptions, [string]$Label) {
+    foreach ($flag in 'thinking', 'enable_thinking') {
+        $value = $TemplateOptions.$flag
+        Assert ($value -is [bool] -and -not $value) "$Label has $flag set to false"
+    }
+}
+
 function Check-PresetAddresses {
     $install = Install-App 'preset addresses'
     $presets = Read-Json (Join-Path $app 'profile\providers.json')
-    $groqUrl = 'https://api.groq.com/openai/v1'
-    $othersWithBytes = @($presets | Where-Object { $_.baseURL -ne $groqUrl -and $_.PSObject.Properties['toolOutputBytes'] })
-    Assert ($othersWithBytes.Count -eq 0) 'only Groq ships a tool output limit'
+    $withBytes = @($presets | Where-Object { $_.PSObject.Properties['toolOutputBytes'] })
+    Assert ($withBytes.Count -eq 0) 'no shipped preset has a tool output limit'
+    $withBody = @($presets | Where-Object { $_.PSObject.Properties['body'] })
+    Assert ($withBody.Count -eq 1 -and $withBody[0].baseURL -ceq 'https://api.packet.ai/v1') 'only packet.ai ships a preset body'
+    $packet = $withBody[0]
+    Assert ($packet.limit.context -eq 131072 -and $packet.limit.output -eq 32768) 'packet.ai ships 131072 context and 32768 output tokens'
+    Assert-ThinkingDisabled $packet.body.chat_template_kwargs 'shipped packet.ai body'
     $presets += @{baseURL = 'invalid address'; limit = @{context = 7000; output = 2048}; toolOutputBytes = 4000}
     $presets += @{baseURL = 'https://fixture.example/v1'; toolOutputBytes = 1234}
     $providerFile = Join-Path $install 'profile\providers.json'
@@ -146,13 +202,13 @@ function Check-PresetAddresses {
     $keyFile = Join-Path $temp 'address fixture key'
     [IO.File]::WriteAllText($keyFile, 'fixture', $utf8)
     foreach ($case in @(
-        @('https://api.groq.com:443/openai/v1', 7000, 2048, 4000),
-        @('https://API.GROQ.COM/openai/v1', 7000, 2048, 4000),
-        @('https://api.groq.com/OPENAI/v1//', 7000, 2048, 4000),
-        @('http://api.groq.com/openai/v1', 65536, 8192, $null),
-        @('https://api.groq.com:444/openai/v1', 65536, 8192, $null),
+        @('https://api.packet.ai:443/v1', 131072, 32768, $null),
+        @('https://API.PACKET.AI/v1', 131072, 32768, $null),
+        @('https://api.packet.ai/V1//', 131072, 32768, $null),
+        @('http://api.packet.ai/v1', 65536, 8192, $null),
+        @('https://api.packet.ai:444/v1', 65536, 8192, $null),
         @('https://other.example/openai/v1', 65536, 8192, $null),
-        @('https://api.groq.com/openai/v2', 65536, 8192, $null),
+        @('https://api.packet.ai/v2', 65536, 8192, $null),
         @('invalid address', 65536, 8192, $null),
         @('https://openrouter.ai/api/v1', 65536, 8192, $null),
         @('https://fixture.example/v1', 65536, 8192, 1234)
@@ -181,13 +237,21 @@ function Check-PresetLimits {
     $presets = Read-Json $providerFile
     $presets[0].baseURL = "$url/OTHER//"
     $presets[0] | Add-Member -NotePropertyName limit -NotePropertyValue @{context = 7000; output = 2048}
+    $presets[0] | Add-Member -NotePropertyName body -NotePropertyValue @{chat_template_kwargs = @{thinking = $false; enable_thinking = $false}}
     [IO.File]::WriteAllText($providerFile, (ConvertTo-Json -InputObject @($presets) -Depth 4), $utf8)
 
     $setup = Join-Path $install 'setup.ps1'
+    $offset = $requests.Count
     $out = & powershell.exe @psArgs $setup -BaseUrl "$url/other/" -Provider Other -Model fixture-chat -KeyFile $keyFile -Level chat -NonInteractive
     Assert-Exit $LASTEXITCODE 0 $out 'setup with preset limits and Other'
     $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
-    $models = (Read-Config).providers.buddy.models
+    $provider = (Read-Config).providers.buddy
+    Assert-ThinkingDisabled $provider.body.chat_template_kwargs 'configured preset body'
+    Check-Probes $offset 'fixture-chat' '/v1/other'
+    foreach ($request in $requests.ToArray()[$offset..($offset + 1)]) {
+        Assert-ThinkingDisabled $request.Body.chat_template_kwargs 'probe body'
+    }
+    $models = $provider.models
     Assert ($models.ContainsKey('chat') -and $models.Count -gt 1) 'chat and listed models present'
     foreach ($name in $models.Keys) {
         $limit = $models[$name].limit
@@ -266,7 +330,10 @@ try {
     $null = [IO.Directory]::CreateDirectory($temp)
     $env:TEMP = $temp
     $env:TMP = $temp
+    . (Join-Path $fixtures 'phone-checks.ps1')
     $url = 'http://127.0.0.1:0/v1'
+    Check-PhoneSetupMessages
+    Check-PhoneLibrary
     Check-PresetAddresses
     $install = Install-App 'launcher'
     # Stop at the first prompt so the menu can be checked without a provider.
@@ -332,18 +399,48 @@ try {
     Assert (([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)).Count -eq 1) 'setup skipped with config'
     $probe = Read-Json ($env:BUDDY_TEST_CAPTURE + '.session')
     Assert ($probe.env.OPENCODE_CONFIG -ieq $searchConfig -and $capture.env.OPENCODE_CONFIG -ieq $searchConfig) 'existing homes use the installed search.json'
+    $savedPath = $env:Path
+    try {
+        $env:Path = Join-Path $env:SystemRoot 'System32'
+        $out = & { $ErrorActionPreference = 'Continue'; & $launcher 2>&1 }
+        Assert-Exit $LASTEXITCODE 17 $out 'configured launch without Windows PowerShell on PATH'
+        $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+        Assert (($capture.args -join '|') -ceq "$work|--standalone|--continue") 'resume without Windows PowerShell on PATH'
+        Assert (-not $out) 'successful session list stays out of the terminal'
+        Assert (-not [IO.Directory]::GetFiles($capture.env.TEMP, 'buddy-sessions-*.txt').Length) 'successful session list file removed'
+        . (Join-Path $app 'phone-lib.ps1')
+        $phoneHome = Join-Path $temp 'phone at 100% of %TEMP%'
+        foreach ($dir in 'app', 'runtime', 'home\config\opencode') {
+            $null = [IO.Directory]::CreateDirectory((Join-Path $phoneHome $dir))
+        }
+        [IO.File]::Copy($launcher, (Join-Path $phoneHome 'app\buddy.cmd'))
+        [IO.File]::Copy($exe, (Join-Path $phoneHome 'runtime\opencode.exe'))
+        [IO.File]::Copy($legacy, (Join-Path $phoneHome 'home\config\opencode\opencode.json'))
+        $forced = Join-Path $temp 'phone-resume.cmd'
+        [IO.File]::WriteAllText($forced, (Get-PhoneCommandText $phoneHome), $utf8)
+        $out = & $forced
+        Assert-Exit $LASTEXITCODE 17 $out 'forced phone command in literal percent path'
+        $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+        Assert (($capture.args -join '|') -ceq "$phoneHome\work|--standalone|--continue") 'phone command resumes in literal work path'
+    } finally { $env:Path = $savedPath }
     [IO.File]::WriteAllLines($env:BUDDY_TEST_SESSIONS, @(' ses_indented', 'SES_uppercase'), $utf8)
     $out = & $launcher --setup
     Assert-Exit $LASTEXITCODE 17 $out 'forced setup'
     $capture = Read-Json $env:BUDDY_TEST_CAPTURE
     Assert (($capture.args -join '|') -ceq "$work|--standalone") 'ignore lines without the exact session prefix'
     Assert (([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)).Count -eq 2) 'forced setup reruns'
+    $out = & $launcher --phone
+    Assert-Exit $LASTEXITCODE 0 $out 'phone launcher'
+    $phoneArgs = ConvertFrom-Json ([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)[-1])
+    Assert (($phoneArgs[1..6] -join '|') -ieq "-NoProfile|-ExecutionPolicy|Bypass|-File|$install\setup.ps1|-PhoneOnly") 'phone-only setup invocation'
+    Write-Output 'PASS buddy.cmd --phone runs setup.ps1 -PhoneOnly.'
     $env:BUDDY_TEST_SESSIONS = $null
     $out = & $launcher 2>&1
     Assert-Exit $LASTEXITCODE 17 $out 'launch after session list failure'
     Assert (-not $out) 'session list output and error stay out of the terminal'
     $capture = Read-Json $env:BUDDY_TEST_CAPTURE
     Assert (($capture.args -join '|') -ceq "$work|--standalone") 'discard partial session list on failure'
+    Assert (-not [IO.Directory]::GetFiles($capture.env.TEMP, 'buddy-sessions-*.txt').Length) 'failed session list file removed'
     $env:BUDDY_TEST_SETUP_FAIL = '1'
     $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'unexpected launch.json'
     $out = & $launcher --setup
@@ -393,15 +490,12 @@ try {
         }
     }
     Write-Output 'PASS uninstall: both shortcuts, runtime and app removed, -Yes kept home and work, -EraseChats and interactive n removed the root.'
+    Check-PhoneUninstall
 
-    $portFinder = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-    $portFinder.Start()
-    $port = $portFinder.LocalEndpoint.Port
-    $portFinder.Stop()
-    $url = "http://127.0.0.1:$port/v1"
-    $listener = [Net.HttpListener]::new()
-    $listener.Prefixes.Add("http://127.0.0.1:$port/")
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $url = "http://127.0.0.1:$port/v1"
     $key = [guid]::NewGuid().ToString('N')
     $keyFile = Join-Path $temp 'input key.txt'
     [IO.File]::WriteAllText($keyFile, $key + [Environment]::NewLine, $utf8)
@@ -412,6 +506,7 @@ try {
     $null = $server.AddCommand((Join-Path $fixtures 'provider-stub.ps1')).AddArgument($listener).AddArgument($key).AddArgument($requests).AddArgument($providerReplies)
     $pending = $server.BeginInvoke()
 
+    Check-PhonePrompts
     Check-PresetLimits
     Check-KeenableSetup
     $install = Install-App 'setup'
@@ -491,6 +586,10 @@ try {
         Assert ($md -ceq [IO.File]::ReadAllText((Join-Path $fixtures "profile\levels\$level.md"))) "$level instructions"
         $agents = Join-Path $config 'AGENTS.md'
         if ($level -eq 'chat') {
+            Assert (-not $preset.ContainsKey('body')) 'fixture preset omits provider body'
+            foreach ($request in $requests.ToArray()[$offset..($offset + 1)]) {
+                Assert ($request.Body.PSObject.Properties.Name -cnotcontains 'chat_template_kwargs') 'fixture probe omits chat_template_kwargs'
+            }
             Assert ([IO.File]::ReadAllText($agents) -ceq [IO.File]::ReadAllText((Join-Path $fixtures 'profile\AGENTS.md'))) 'initial AGENTS.md'
             [IO.File]::WriteAllText($agents, 'Personal instructions.', $utf8)
         } else {
@@ -561,7 +660,7 @@ try {
     Assert ($out -ccontains '1 try a different key, 2 change the model, 3 change the service, 4 quit') 'retry menu'
     $received = $requests.ToArray()
     Assert ($received.Count -eq $offset + 3 -and $received[$offset + 1].Body.model -ceq 'changed-model' -and $received[$offset + 2].Path -ceq '/v1/other/chat/completions') 'failed probe can change model or service'
-    $out = Invoke-Prompts @('1', $rejectedKey, '', '1', $key, '', '')
+    $out = Invoke-Prompts @('1', $rejectedKey, '', '1', $key, '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'retry key and accept defaults'
     $text = $out -join "`n"
     $expected = @('1 Local preset', '2 Other (any OpenAI-compatible service)', 'PROMPT Service', 'Local preset key page', 'Local preset setup note', 'PROMPT API key', 'HIDDEN INPUT', 'PROMPT Model name [fixture-chat]', '401 The supplied key is invalid.', 'PROMPT API key', 'HIDDEN INPUT', ([IO.File]::ReadAllText((Join-Path $fixtures 'profile\levels.txt')).Replace("`r`n", "`n").TrimEnd()), 'PROMPT Freedom level [2]', 'All set.')
@@ -571,17 +670,17 @@ try {
         Assert ($position -ge 0) "prompt order: $part"
         $cursor = $position + $part.Length
     }
-    $out = Invoke-Prompts @('', '', '', '', '')
+    $out = Invoke-Prompts @('', '', '', '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'keep all current settings'
     Assert ($out -ccontains 'PROMPT Service [1]' -and $out -ccontains 'PROMPT API key [Enter keeps the current key]') 'current service and hidden key'
-    $out = Invoke-Prompts @('2', "$url/other", '', $key, 'no-tools', '1', 'fixture-chat', '3', '')
+    $out = Invoke-Prompts @('2', "$url/other", '', $key, 'no-tools', '1', 'fixture-chat', '3', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'change service, key and model'
     Check-ListedModels $out
     Assert ($out -ccontains 'Enter a key for this service.' -and $out -ccontains '1 change the model, 2 carry on') 'new URL requires key and offers model retry'
     $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
     Assert ($settings.provider -ceq 'Other' -and $settings.baseURL -ceq "$url/other" -and $settings.level -ceq 'full') 'changed settings'
     Assert ($settings.tools -is [bool] -and $settings.tools) 'replacement model has tools'
-    $out = Invoke-Prompts @('', '', '', 'no-tools', '2', '')
+    $out = Invoke-Prompts @('', '', '', 'no-tools', '2', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'carry on after tool error'
     Assert ($out -ccontains 'PROMPT Freedom level [3]') 'retain current full level'
     Assert ($out -ccontains $withoutTools) 'interactive no-tools confirmation'
@@ -590,15 +689,16 @@ try {
 
     $providerReplies.Enqueue($ok)
     $providerReplies.Enqueue(@{Status = 500})
-    $out = Invoke-Prompts @('', '', '', '', '')
+    $out = Invoke-Prompts @('', '', '', '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'interactive tools check unavailable'
     Assert ($out -ccontains $carryOn -and $out -ccontains 'All set.') 'interactive setup carries on after tools server error'
     Assert ($out -cnotcontains $noTools -and $out -cnotcontains '1 change the model, 2 carry on') 'server error skips tools choices'
     $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
     Assert ($settings.tools -is [bool] -and $settings.tools) 'tools remain enabled after server error'
 
+    Check-ServiceModelDefaults
 } finally {
-    if ($listener) { $listener.Close() }
+    if ($listener) { $listener.Stop() }
     if ($server) {
         try { if ($pending) { $null = $server.EndInvoke($pending) } } finally { $server.Dispose() }
     }

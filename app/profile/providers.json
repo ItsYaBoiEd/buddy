@@ -1,14 +1,5 @@
 [
   {
-    "name": "Groq (free, no card)",
-    "baseURL": "https://api.groq.com/openai/v1",
-    "model": "openai/gpt-oss-120b",
-    "limit": {"context": 7000, "output": 2048},
-    "toolOutputBytes": 4000,
-    "keyPage": "https://console.groq.com/keys",
-    "note": "Free plan, sign in with email, Google or GitHub. The model shown is just an example; this one allows about 1,000 requests or 200,000 tokens a day, whichever runs out first; a reply with a web search can use a few thousand tokens, so quick back-to-back questions may pause for up to a minute."
-  },
-  {
     "name": "OpenRouter (free models, no card)",
     "baseURL": "https://openrouter.ai/api/v1",
     "model": "openrouter/free",
@@ -19,6 +10,8 @@
     "name": "packet.ai (free until 16 December 2026)",
     "baseURL": "https://api.packet.ai/v1",
     "model": "nvidia-deepseek-v4-1-flash-nvfp4",
+    "limit": {"context": 131072, "output": 32768},
+    "body": {"chat_template_kwargs": {"thinking": false, "enable_thinking": false}},
     "keyPage": "https://dash.packet.ai",
     "note": "Every token is free until 16 December 2026, then paid per use. Needs a phone number for one text. The model shown is just an example."
   },

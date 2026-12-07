@@ -1,30 +1,55 @@
 param($Listener, $ValidKey, $Requests, $Replies)
 
-while ($Listener.IsListening) {
-    try { $context = $Listener.GetContext() } catch { break }
+function Read-HeaderLine($Stream) {
+    $line = [Text.StringBuilder]::new()
+    while (($byte = $Stream.ReadByte()) -ge 0) {
+        if ($byte -eq 10) { return $line.ToString() }
+        if ($byte -ne 13) { $null = $line.Append([char]$byte) }
+    }
+    throw 'The fixture connection closed in the HTTP headers.'
+}
+
+while ($true) {
+    try { $client = $Listener.AcceptTcpClient() } catch { break }
     try {
-        $request = $context.Request
-        $body = $null
-        if ($request.HasEntityBody) {
-            $reader = [IO.StreamReader]::new($request.InputStream, $request.ContentEncoding)
-            try { $body = ConvertFrom-Json -InputObject $reader.ReadToEnd() } finally { $reader.Dispose() }
+        $stream = $client.GetStream()
+        $method, $path, $version = (Read-HeaderLine $stream) -split ' '
+        $headers = @{}
+        while ($line = Read-HeaderLine $stream) {
+            $name, $value = $line -split ':', 2
+            $headers[$name] = $value.Trim()
         }
-        $valid = $request.Headers['Authorization'] -ceq "Bearer $ValidKey"
+        if ($headers.Expect -eq '100-continue') {
+            $continue = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 100 Continue`r`n`r`n")
+            $stream.Write($continue, 0, $continue.Length)
+        }
+        $body = $null
+        if ([int]$headers['Content-Length']) {
+            $bytes = [byte[]]::new([int]$headers['Content-Length'])
+            for ($offset = 0; $offset -lt $bytes.Length; $offset += $read) {
+                $read = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+                if (-not $read) { throw 'Incomplete HTTP body in fixture.' }
+            }
+            $body = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString($bytes))
+        }
+        $valid = $headers.Authorization -ceq "Bearer $ValidKey"
         $Requests.Enqueue([pscustomobject]@{
-            Method = $request.HttpMethod
-            Path = $request.Url.AbsolutePath
+            Method = $method
+            Path = $path
             Valid = $valid
             Body = $body
         })
         $reply = $null
         $content = '{"choices":[{"message":{"role":"assistant","content":"OK"}}]}'
-        $context.Response.ContentType = 'application/json'
+        $status = 200
+        $type = 'application/json'
+        $retryHeader = ''
         if (-not $valid) {
-            $context.Response.StatusCode = 401
+            $status = 401
             $content = '{"error":{"message":"The supplied key is invalid."}}'
-        } elseif ($request.HttpMethod -ceq 'GET' -and $request.Url.AbsolutePath.EndsWith('/models')) {
+        } elseif ($method -ceq 'GET' -and $path.EndsWith('/models')) {
             $content = '{"data":[]}'
-            switch ($request.Url.AbsolutePath) {
+            switch ($path) {
                 '/v1/other/models' {
                     $ids = @('chat-2', 'a/b', 'fixture-chat', 'chat', 'a.b', 'a-b-2', 'a-b', 'Fixture-chat', 'CHAT')
                     $ids += 'A_' + [char]0x03B2 + [char]::ConvertFromUtf32(0x1D7D9) + [char]::ConvertFromUtf32(0x1F680)
@@ -33,21 +58,21 @@ while ($Listener.IsListening) {
                     $content = ConvertTo-Json @{data = @($ids | ForEach-Object { @{id = $_} })} -Compress
                 }
                 '/v1/unavailable/models' {
-                    $context.Response.StatusCode = 503
+                    $status = 503
                     $content = '{"error":{"message":"Model list unavailable."}}'
                 }
             }
         } elseif ($Replies.TryDequeue([ref]$reply)) {
-            $context.Response.StatusCode = $reply.Status
+            $status = $reply.Status
             if ($reply.ContainsKey('RetryAfter')) {
-                $context.Response.Headers['Retry-After'] = [string]$reply.RetryAfter
+                $retryHeader = "Retry-After: $($reply.RetryAfter)`r`n"
             }
             if ($reply.Status -ge 400) {
                 $content = '{"error":{"message":"Fixture provider error."}}'
             }
             switch ($reply.Body) {
                 'Html' {
-                    $context.Response.ContentType = 'text/html'
+                    $type = 'text/html'
                     $content = '<html><body>Sign in</body></html>'
                 }
                 'WithoutChoices' { $content = '{"message":"OK"}' }
@@ -55,13 +80,14 @@ while ($Listener.IsListening) {
                 'ObjectChoices' { $content = '{"choices":{"message":"OK"}}' }
             }
         } elseif ($body.model -eq 'no-tools' -and $body.tools) {
-            $context.Response.StatusCode = 400
+            $status = 400
             $content = '{"error":{"message":"Unsupported tools."}}'
         }
         $bytes = [Text.Encoding]::UTF8.GetBytes($content)
-        $context.Response.ContentLength64 = $bytes.Length
-        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+        $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $status Fixture`r`nContent-Type: $type`r`nContent-Length: $($bytes.Length)`r`n${retryHeader}Connection: close`r`n`r`n")
+        $stream.Write($head, 0, $head.Length)
+        $stream.Write($bytes, 0, $bytes.Length)
     } finally {
-        $context.Response.Close()
+        $client.Dispose()
     }
 }

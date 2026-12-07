@@ -1,6 +1,7 @@
 # Redirect only the two actual shell shortcut paths to test files. All other
 # operations, including the script's handoff to home\tmp, use the test install.
 param([string]$Script, [string]$Mode, [string]$ShortcutDir)
+. (Join-Path $PSScriptRoot 'phone-process.ps1')
 $mapped = @{}
 foreach ($name in 'DesktopDirectory', 'Programs') {
     $folder = [Environment]::GetFolderPath($name)

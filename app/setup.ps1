@@ -6,6 +6,7 @@ param(
     [ValidateSet('chat', 'ask', 'full')][string]$Level,
     [string]$Provider,
     [switch]$NonInteractive,
+    [switch]$PhoneOnly,
     [Parameter(ParameterSetName = 'SetSearchKey')][string]$KeenableKeyFile,
     [Parameter(ParameterSetName = 'ClearSearchKey')][switch]$ClearKeenableKey
 )
@@ -20,6 +21,7 @@ $profileDir = Join-Path $PSScriptRoot 'profile'
 $levels = @('chat', 'ask', 'full')
 $utf8 = New-Object Text.UTF8Encoding($false)
 $invalidSearchKey = "That doesn't look like a Keenable key (they start with keen_). Try again or press Enter to skip."
+. (Join-Path $PSScriptRoot 'phone-lib.ps1')
 
 function Read-Choice([string]$Prompt, [int]$Count, [int]$Default = 0) {
     if ($Default) { $Prompt += " [$Default]" }
@@ -34,11 +36,11 @@ function Read-Choice([string]$Prompt, [int]$Count, [int]$Default = 0) {
     }
 }
 
-function Read-Value([string]$Prompt, [string]$Default) {
+function Read-Value([string]$Prompt, [string]$Default, [switch]$AllowEmpty) {
     if ($Default) { $Prompt += " [$Default]" }
     while ($true) {
         $answer = (Read-Host $Prompt).Trim()
-        if ($answer) { return $answer }
+        if ($answer -or $AllowEmpty) { return $answer }
         if ($Default) { return $Default }
     }
 }
@@ -80,7 +82,10 @@ function Wait-ServiceRetry([int]$Seconds) {
     if ($env:BUDDY_TEST_NO_WAIT -ne '1') { Start-Sleep -Seconds $Seconds }
 }
 
-function Test-Completion([hashtable]$Body) {
+function Test-Completion([hashtable]$Body, $PresetBody) {
+    foreach ($property in $PresetBody.PSObject.Properties) {
+        $Body[$property.Name] = $property.Value
+    }
     $request = @{
         Uri = $BaseUrl.TrimEnd('/') + '/chat/completions'
         Method = 'Post'
@@ -237,7 +242,70 @@ function Save-File([string]$Path, [byte[]]$Bytes) {
     }
 }
 
+function Invoke-PhoneSetup {
+    if ($NonInteractive) { return }
+    $record = Join-Path $homeDir 'phone.json'
+    if ([IO.File]::Exists($record)) {
+        Write-Host 'Phone access is on. 1 keep it, 2 use a new phone key, 3 turn it off'
+        $action = @('Keep', 'NewKey', 'Off')[(Read-Choice 'Choice' 3 1) - 1]
+        if ($action -eq 'Keep') {
+            if ($PhoneOnly) {
+                $current = Get-PhoneNetwork
+                if ($current) { Write-Host "  Address: $($current.Address)" }
+                else { Write-Host "This PC isn't connected to a network." }
+            }
+            return
+        }
+    } else {
+        Write-Host 'Use buddy from your phone too? With the free Termius app you can talk to buddy from your phone on your home Wi-Fi. It works only while this PC is on and awake, and only on the same Wi-Fi. For any time, anywhere, buddy needs a machine that stays on. Windows will ask for permission once.'
+        if ((Read-Choice '1 no, 2 yes' 2 1) -eq 1) { return }
+        if ((Read-Choice 'Is this PC on your home Wi-Fi right now? 1 yes, 2 no' 2) -eq 2) {
+            Write-Host 'Phone access only works on your home Wi-Fi. Run setup again from home.'
+            return
+        }
+        $action = 'On'
+    }
+
+    $keyPath = $resultPath = $messagePath = $null
+    try {
+        if ($action -ne 'Off') {
+            Write-Host 'In Termius on your phone: open Keychain, tap +, choose Generate Key, give it any name and save it. Open the key, copy its public key, and send it to this PC (for example, email it to yourself).'
+            do {
+                $keyLine = Test-PhonePublicKey (Read-Value 'Paste the public key here' -AllowEmpty)
+                if (-not $keyLine) { Write-Host "That isn't a public key. It starts with ssh-ed25519 or ssh-rsa; paste the whole line." }
+            } until ($keyLine)
+            $tmp = [IO.Directory]::CreateDirectory((Join-Path $homeDir 'tmp'))
+            $id = [guid]::NewGuid().ToString('N')
+            $keyPath = Join-Path $tmp.FullName "$id.pub"
+            $resultPath = Join-Path $tmp.FullName "$id.json"
+            [IO.File]::WriteAllText($keyPath, $keyLine, $utf8)
+        }
+        $messagePath = [IO.Path]::GetTempFileName()
+        $code = Invoke-PhoneAdmin $action ([IO.Path]::GetDirectoryName($homeDir)) $keyPath $resultPath -MessageFile $messagePath
+        $phoneMessages = [IO.File]::ReadAllLines($messagePath)
+        foreach ($line in $phoneMessages) { Write-Host $line }
+        if ($code -ne 0) { throw 'Phone setup failed.' }
+        if ($resultPath) { $result = ConvertFrom-Json ([IO.File]::ReadAllText($resultPath)) }
+    } catch {
+        if ($action -eq 'Off') { Write-Host "Phone access wasn't switched off." }
+        elseif ($action -eq 'NewKey') { Write-Host "The phone key wasn't changed." }
+        else { Write-Host "Phone access wasn't switched on." }
+        return
+    } finally {
+        if ($messagePath) { [IO.File]::Delete($messagePath) }
+        if ($keyPath) { [IO.File]::Delete($keyPath) }
+        if ($resultPath) { [IO.File]::Delete($resultPath) }
+    }
+    if ($resultPath) { Get-PhoneTermiusText $result | ForEach-Object { Write-Host $_ } }
+    elseif (-not ($phoneMessages -clike 'Phone access is off.*')) { Write-Host 'Phone access is off.' }
+}
+
 try {
+    if ($PhoneOnly) {
+        Invoke-PhoneSetup
+        Write-Host 'All set.'
+        exit 0
+    }
     if ([Net.ServicePointManager]::SecurityProtocol -ne [Net.SecurityProtocolType]::SystemDefault) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
@@ -295,7 +363,13 @@ try {
             }
             if (([string]$previousUrl).TrimEnd('/') -cne $BaseUrl.TrimEnd('/')) {
                 $apiKey = ''
-                if (-not $saved) { $Model = $preset.model }
+                if ($saved -and $BaseUrl.TrimEnd('/') -ceq $saved.baseURL.TrimEnd('/')) {
+                    $Model = $saved.model
+                } elseif ($preset) {
+                    $Model = $preset.model
+                } else {
+                    $Model = ''
+                }
             }
             if (-not $apiKey -and $saved -and $BaseUrl.TrimEnd('/') -ceq $saved.baseURL.TrimEnd('/') -and [IO.File]::Exists($installedKey)) {
                 $apiKey = [IO.File]::ReadAllText($installedKey)
@@ -308,11 +382,12 @@ try {
         }
         if ($next -eq 'model') { $Model = Read-Value 'Model name' $Model }
 
+        $matchedPreset = Get-MatchingPreset $BaseUrl
         $body = @{
             model = $Model
             messages = @(@{role = 'user'; content = 'Reply with the single word OK.'})
         }
-        $failure = Test-Completion $body
+        $failure = Test-Completion $body $matchedPreset.body
         if (-not $failure) {
             $body.tools = @(@{
                 type = 'function'
@@ -326,7 +401,7 @@ try {
                     }
                 }
             })
-            $failure = Test-Completion $body
+            $failure = Test-Completion $body $matchedPreset.body
             if (-not $failure) { break }
             if ($failure.InvalidCompletion) {
                 Write-Host "That didn't work: $($failure.Message)"
@@ -378,7 +453,6 @@ try {
     } else {
         $rules = [ordered]@{action = '*'; resource = '*'; effect = 'deny'}
     }
-    $matchedPreset = Get-MatchingPreset $BaseUrl
     $config = [ordered]@{
         model = 'buddy/chat'
         providers = @{buddy = @{
@@ -389,6 +463,9 @@ try {
         permissions = @($rules)
         instructions = @('level.md')
         update = 'disable'
+    }
+    if ($null -ne $matchedPreset.body) {
+        $config.providers.buddy.body = $matchedPreset.body
     }
     if ($null -ne $matchedPreset.toolOutputBytes) {
         $config.tool_output = @{max_bytes = $matchedPreset.toolOutputBytes}
@@ -409,6 +486,7 @@ try {
         Save-File $searchKeyPath ($utf8.GetBytes($searchKey))
     }
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
+    Invoke-PhoneSetup
     if ($config.providers.buddy.models.get_Count() -gt 1) {
         Write-Host "If buddy says it's busy, type /models in buddy to switch to another model."
     }

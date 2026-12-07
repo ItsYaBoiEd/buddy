@@ -24,6 +24,7 @@ for %%D in ("%XDG_CONFIG_HOME%\opencode" "%XDG_DATA_HOME%" "%XDG_CACHE_HOME%" "%
     if not exist "%%~D\." mkdir "%%~D" || exit /b 1
 )
 
+if /i "%~1"=="--phone" goto phone
 if /i "%~1"=="--setup" goto setup
 if exist "%XDG_CONFIG_HOME%\opencode\opencode.json" goto launch
 :setup
@@ -34,9 +35,18 @@ cd /d "%BUDDY_HOME%\work" || exit /b 1
 set "PWD=%BUDDY_HOME%\work"
 set "ERRORLEVEL="
 set "BUDDY_CONTINUE_ARG="
-powershell.exe -NoProfile -NonInteractive -Command ^
-    "$sessions = & (Join-Path $env:BUDDY_HOME 'runtime\opencode.exe') session list --standalone 2>$null;" ^
-    "if ($LASTEXITCODE -eq 0 -and $sessions -cmatch '^ses_') { exit 0 }; exit 1"
-if %errorlevel% equ 0 set "BUDDY_CONTINUE_ARG=--continue"
+set "RANDOM="
+:sessionFile
+set "BUDDY_SESSION_LIST=%TEMP%\buddy-sessions-%RANDOM%%RANDOM%.txt"
+if exist "%BUDDY_SESSION_LIST%" goto sessionFile
+"%BUDDY_HOME%\runtime\opencode.exe" session list --standalone >"%BUDDY_SESSION_LIST%" 2>nul
+if %errorlevel% equ 0 (
+    "%SystemRoot%\System32\findstr.exe" /b /c:"ses_" "%BUDDY_SESSION_LIST%" >nul && set "BUDDY_CONTINUE_ARG=--continue"
+)
+if exist "%BUDDY_SESSION_LIST%" del /q "%BUDDY_SESSION_LIST%"
 "%BUDDY_HOME%\runtime\opencode.exe" "%BUDDY_HOME%\work" --standalone %BUDDY_CONTINUE_ARG%
 exit /b %errorlevel%
+:phone
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1" -PhoneOnly
+if errorlevel 1 exit /b 1
+exit /b 0

@@ -26,7 +26,6 @@ places to get one (the models shown are only examples; which one you pick, and w
 
 | Service | Cost | Get a key |
 |---|---|---|
-| Groq | Free plan, no card (daily limit) | https://console.groq.com/keys |
 | OpenRouter | Some free models, no card | https://openrouter.ai/settings/keys |
 | packet.ai | Free until 16 December 2026, then pay per use | https://dash.packet.ai |
 | Refuseless | Cheap, pay per use | https://refuseless.com |
@@ -49,6 +48,24 @@ You can get a key without a card at [Keenable](https://keenable.ai).
 
 You can change any of these later: paste `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --setup` into PowerShell.
 
+## Use buddy from your phone
+
+The free Termius app opens the same buddy, with your chats and settings, on your home Wi-Fi.
+Your PC must be on and awake, and your phone must be on the same Wi-Fi. For access any time, anywhere,
+buddy needs a machine that stays on.
+
+1. On the PC, run `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --phone` in PowerShell. Choose **2 yes**
+   and confirm you're on your home Wi-Fi.
+2. In Termius on the phone, open **Keychain**, tap **+**, choose **Generate Key**, name it and save it.
+   Open the key and copy its **public key**. Send that line to your PC, paste it into setup and allow the Windows prompt.
+   The phone signs in with its key only. There is no password to leak.
+3. In Termius, add a host. Enter the address setup shows, port `22`, username `buddyphone`, and select
+   the key you just made. Tap the host to open buddy.
+
+Run the same PowerShell command to use a new phone key (option **2**) or turn access off (option **3**).
+
+Away from home: Tailscale (free) can connect your phone to your PC from anywhere while the PC is on; buddy doesn't set it up for you.
+
 ## Where your data goes
 
 - Your chats go to the AI service you picked, under that service's own terms.
@@ -67,7 +84,8 @@ Paste this into PowerShell:
 powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\buddy\app\uninstall.ps1"
 ```
 
-It asks whether to keep your chats, settings and the files in
+If phone access is on, uninstall turns it off first. Allow the Windows prompt to continue.
+Uninstall asks whether to keep your chats, settings and the files in
 buddy's folder for a later install.
 
 ## Licence

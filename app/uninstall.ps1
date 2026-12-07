@@ -59,6 +59,16 @@ function Remove-Installation {
 
 try {
     if (-not [IO.Path]::GetDirectoryName($root)) { throw 'The install folder must be below the drive root.' }
+    if ($PSScriptRoot -ine $tempDir -and [IO.File]::Exists((Join-Path $root 'home\phone.json'))) {
+        try {
+            . (Join-Path $PSScriptRoot 'phone-lib.ps1')
+            $code = Invoke-PhoneAdmin Off $root
+            if ($code -ne 0) { throw 'Phone teardown failed.' }
+        } catch {
+            Write-Host 'Phone access is still on: run the uninstall again and allow the Windows prompt.'
+            exit 1
+        }
+    }
     $prompted = -not ($Yes -or $EraseChats)
     if ($prompted) {
         $work = Join-Path $root 'work'
