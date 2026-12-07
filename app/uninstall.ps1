@@ -1,0 +1,83 @@
+[CmdletBinding(DefaultParameterSetName = 'Keep')]
+param(
+    [Parameter(ParameterSetName = 'Keep')][switch]$Yes,
+    [Parameter(ParameterSetName = 'Erase')][switch]$EraseChats
+)
+
+$ErrorActionPreference = 'Stop'
+$root = if ($env:BUDDY_HOME) { $env:BUDDY_HOME } else { Join-Path $env:LOCALAPPDATA 'buddy' }
+$root = [IO.Path]::GetFullPath($root).TrimEnd('\')
+$tempDir = Join-Path $root 'home\tmp'
+
+function Remove-Tree([IO.FileSystemInfo]$Item) {
+    # A junction in work may point to a folder outside buddy.
+    if ($Item -is [IO.DirectoryInfo]) {
+        if (-not ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            foreach ($child in $Item.GetFileSystemInfos()) { Remove-Tree $child }
+        }
+        $Item.Delete()
+    } else {
+        if ($Item.IsReadOnly) { $Item.IsReadOnly = $false }
+        $Item.Delete()
+    }
+}
+
+function Remove-Installation {
+    $parentDir = [IO.Path]::GetDirectoryName($root)
+    Set-Location -LiteralPath $parentDir
+    [Environment]::CurrentDirectory = $parentDir
+    foreach ($folder in 'DesktopDirectory', 'Programs') {
+        $directory = [Environment]::GetFolderPath($folder)
+        if ($directory) {
+            $shortcut = Join-Path $directory 'buddy.lnk'
+            if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+                Remove-Item -LiteralPath $shortcut -Force
+                Write-Host "Removed $shortcut"
+            }
+        }
+    }
+    $directories = @('runtime')
+    if ($EraseChats) { $directories += 'work' }
+    $directories += 'app'
+    foreach ($directory in $directories) {
+        $target = [IO.DirectoryInfo]::new((Join-Path $root $directory))
+        if ($target.Exists) {
+            Remove-Tree $target
+            Write-Host "Removed $($target.FullName)"
+        }
+    }
+    if ($EraseChats) {
+        $homeDir = [IO.DirectoryInfo]::new((Join-Path $root 'home'))
+        Remove-Tree $homeDir
+        Write-Host "Removed $($homeDir.FullName)"
+        Remove-Tree ([IO.DirectoryInfo]::new($root))
+        Write-Host "Removed $root"
+    } else {
+        Remove-Item -LiteralPath $PSCommandPath -Force
+    }
+}
+
+try {
+    if (-not [IO.Path]::GetDirectoryName($root)) { throw 'The install folder must be below the drive root.' }
+    $prompted = -not ($Yes -or $EraseChats)
+    if ($prompted) {
+        $work = Join-Path $root 'work'
+        $answer = Read-Host "Keep your chats, settings and the files in buddy's folder ($work)? (Y/n)"
+        $EraseChats = $answer.Trim() -in 'n', 'no'
+    }
+    if ($PSScriptRoot -ine $tempDir) {
+        $null = [IO.Directory]::CreateDirectory($tempDir)
+        $copy = Join-Path $tempDir ("uninstall-" + [guid]::NewGuid().ToString('N') + '.ps1')
+        [IO.File]::Copy($PSCommandPath, $copy)
+        $options = if ($EraseChats) { @{EraseChats = $true} } else { @{Yes = $true} }
+        & $copy @options
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } else {
+        Remove-Installation
+    }
+    if ($prompted -and $EraseChats) { Write-Host "Removed your chats, settings and buddy's folder." }
+} catch {
+    Write-Host $_.Exception.Message
+    exit 1
+}
+exit 0

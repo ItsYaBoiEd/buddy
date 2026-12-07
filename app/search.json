@@ -1,0 +1,4 @@
+{
+  "plugins": ["./search"],
+  "websearch": { "provider": "keenable-first" }
+}

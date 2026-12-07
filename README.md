@@ -1,0 +1,75 @@
+# buddy
+
+A friendly AI research companion that lives in a window on your Windows 11 PC. Ask it anything; it can search the web
+for you, and it remembers your chat when you come back.
+
+buddy is a ready-made setup of [opencode](https://github.com/anomalyco/opencode) (MIT licence): one line installs it,
+a few questions set it up, and an icon on your desktop opens it.
+
+## Install (Windows 11)
+
+1. Press Start, type `powershell`, and open **Windows PowerShell**.
+2. Paste this line and press Enter:
+
+   ```
+   irm https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.ps1 | iex
+   ```
+
+3. Answer the setup questions (below). buddy opens when you're done, and a **buddy** icon appears on your desktop.
+
+No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
+
+## What setup asks
+
+**1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them. Some
+places to get one (the models shown are only examples; which one you pick, and what it costs, is up to you):
+
+| Service | Cost | Get a key |
+|---|---|---|
+| Groq | Free plan, no card (daily limit) | https://console.groq.com/keys |
+| OpenRouter | Some free models, no card | https://openrouter.ai/settings/keys |
+| packet.ai | Free until 16 December 2026, then pay per use | https://dash.packet.ai |
+| Refuseless | Cheap, pay per use | https://refuseless.com |
+
+Or pick **Other** and type any service's address, key and model name.
+
+Free options come and go quickly. For what's free right now, join the DevHub Discord: https://discord.gg/3uSVKsGfNF
+
+**2. Your key.** Paste it; it's hidden while you type and stays on your PC.
+
+**3. How much freedom buddy gets.**
+- **Chat and search only**: buddy talks and searches the web, and can't touch your PC.
+- **Ask first** (the default): buddy works in its own folder and asks you before running anything or changing
+  anything outside it (you pick Allow once, Always allow or Reject).
+- **Full freedom**: buddy can do anything you could do on this PC, without asking.
+
+**4. Optional Keenable key for web search.** Press Enter to skip this step or keep your current search key.
+For a bigger allowance, paste a free key here. It's hidden while you type. Type `clear` to remove a saved key.
+You can get a key without a card at [Keenable](https://keenable.ai).
+
+You can change any of these later: paste `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --setup` into PowerShell.
+
+## Where your data goes
+
+- Your chats go to the AI service you picked, under that service's own terms.
+- Web searches go to Keenable, with Tavily's free search as backup. Keenable keeps search logs under its own terms.
+  Search is free with no key needed. Each internet connection gets about 1,000 searches an hour and up to 10 a second,
+  shared with everyone on that connection. Use `--setup` to add an optional free key for 100,000 searches a month
+  (1,000 a month if you sign up with a disposable email address).
+- buddy stores your keys, settings and chat history in `%LOCALAPPDATA%\buddy` on your PC.
+- buddy never sends anything to us.
+
+## Uninstall
+
+Paste this into PowerShell:
+
+```
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\buddy\app\uninstall.ps1"
+```
+
+It asks whether to keep your chats, settings and the files in
+buddy's folder for a later install.
+
+## Licence
+
+MIT. opencode is MIT too; see THIRD-PARTY-NOTICES.md.

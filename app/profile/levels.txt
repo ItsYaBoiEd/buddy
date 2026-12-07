@@ -1,0 +1,8 @@
+1  Chat and search
+   buddy talks with you and looks things up on the web. It can't open, change or run anything on this PC.
+
+2  Ask first (the default)
+   buddy can also work with files in its own folder. Before it runs a program or touches anything outside that folder, it asks you, and you pick Allow once, Always allow or Reject.
+
+3  Full freedom
+   buddy can run programs and open or change files anywhere your Windows account can, without asking.

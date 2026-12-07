@@ -1,0 +1,187 @@
+& {
+    param([bool] $invokedAsFile)
+
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $version = '__BUDDY_VERSION__'
+    $buddyName = "buddy-$version.zip"
+    $buddyHash = '__BUDDY_ZIP_SHA256__'
+    if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
+        $runtimeName = 'opencode-windows-arm64.zip'
+        $runtimeHash = '17c6f93af9dd402948c441166b5232798a647de3790594bb918ce1ee889de04f'
+    } else {
+        $runtimeName = 'opencode-windows-x64-baseline.zip'
+        $runtimeHash = 'ed2ae9dc00d7f268bc96f456eb4d61297a0001a12d3eeaf87dd115bffc9bb0a8'
+    }
+    if ($env:BUDDY_TEST_BUDDY_SHA256) { $buddyHash = $env:BUDDY_TEST_BUDDY_SHA256 }
+    if ($env:BUDDY_TEST_OPENCODE_SHA256) { $runtimeHash = $env:BUDDY_TEST_OPENCODE_SHA256 }
+
+    function Test-BuddyRunning($runtimePath) {
+        $prefix = $runtimePath + '\'
+        foreach ($process in @(Get-Process -Name opencode -ErrorAction SilentlyContinue)) {
+            $path = $process.Path
+            if (!$path) {
+                # A 32-bit PowerShell process can use WMI to inspect a 64-bit buddy.
+                $path = (Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)").ExecutablePath
+            }
+            if ($path -and $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+        return $false
+    }
+
+    $downloads = $null
+    $stage = $null
+    $lock = $null
+    $undoMoves = [Collections.Stack]::new()
+    $undoLinks = [Collections.Stack]::new()
+    $keepBackup = $false
+    $failure = 'buddy could not prepare the install folder.'
+    try {
+        $root = $env:BUDDY_HOME
+        if (!$root) { $root = Join-Path $env:LOCALAPPDATA 'buddy' }
+        $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($root)
+        $runtime = Join-Path $root 'runtime'
+        $closeFirst = 'Close buddy first, then run the install line again.'
+        if (Test-BuddyRunning $runtime) { $failure = $closeFirst; throw $failure }
+
+        $base = $env:BUDDY_RELEASE_BASE
+        if (!$base) { $base = "https://github.com/ItsYaBoiEd/buddy/releases/download/v$([Uri]::EscapeDataString($version))/" }
+        $id = [guid]::NewGuid().ToString('N')
+        $downloads = Join-Path ([IO.Path]::GetTempPath()) "buddy-$id"
+        [void][IO.Directory]::CreateDirectory($downloads)
+        $hashes = [ordered]@{ $buddyName = $buddyHash; $runtimeName = $runtimeHash }
+        foreach ($name in $hashes.Keys) {
+            Write-Host "Downloading $name."
+            $failure = "Could not download $name."
+            $file = Join-Path $downloads $name
+            if ($base -match '^https?://') {
+                $url = $base.TrimEnd('/') + '/' + [Uri]::EscapeDataString($name)
+                $options = @{}
+                if ($PSVersionTable.PSVersion.Major -ge 7) { $options.SslProtocol = 'Tls12' }
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file @options
+            } else {
+                Copy-Item -LiteralPath (Join-Path $base $name) -Destination $file
+            }
+            Write-Host "Checking $name."
+            $failure = "Download check failed for $name. Nothing was installed."
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hashes[$name]) {
+                throw $failure
+            }
+        }
+
+        Write-Host 'Unpacking buddy.'
+        $failure = 'buddy could not prepare the install folder.'
+        $staging = Join-Path $root 'staging'
+        [void][IO.Directory]::CreateDirectory($staging)
+        $lockPath = Join-Path $staging 'install.lock'
+        $failure = 'Could not lock the buddy install folder.'
+        $lock = [IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite,
+            [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+        $stage = Join-Path $staging $id
+        $payload = Join-Path $stage 'buddy'
+        $unpacked = Join-Path $stage 'opencode'
+        $newRuntime = Join-Path $payload 'runtime'
+        $failure = 'Could not unpack the buddy release.'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $downloads $buddyName), $payload)
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $downloads $runtimeName), $unpacked)
+        $exe = @([IO.Directory]::GetFiles($unpacked, 'opencode.exe', [IO.SearchOption]::AllDirectories))
+        if ($exe.Count -ne 1 -or ![IO.File]::Exists((Join-Path $payload 'app\buddy.cmd'))) { throw $failure }
+        [void][IO.Directory]::CreateDirectory($newRuntime)
+        [IO.File]::Move($exe[0], (Join-Path $newRuntime 'opencode.exe'))
+
+        Write-Host 'Installing buddy.'
+        $failure = 'Could not replace the buddy program files.'
+        if (Test-BuddyRunning $runtime) { $failure = $closeFirst; throw $failure }
+        foreach ($name in 'app', 'runtime') {
+            $live = Join-Path $root $name
+            $old = Join-Path $stage "old-$name"
+            $new = Join-Path $payload $name
+            if ([IO.Directory]::Exists($live)) {
+                [IO.Directory]::Move($live, $old)
+                $undoMoves.Push(@{ From = $old; To = $live })
+            }
+            [IO.Directory]::Move($new, $live)
+            $undoMoves.Push(@{ From = $live; To = $new })
+        }
+
+        Write-Host 'Creating the buddy shortcuts.'
+        $failure = 'Could not create the buddy shortcuts.'
+        $shell = New-Object -ComObject WScript.Shell
+        $app = Join-Path $root 'app'
+        foreach ($place in 'Desktop', 'Programs') {
+            if ($env:BUDDY_TEST_SHORTCUT_DIR) {
+                $redirected = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:BUDDY_TEST_SHORTCUT_DIR)
+                $folder = Join-Path $redirected $place
+            } else {
+                $folder = [Environment]::GetFolderPath($place)
+            }
+            [void][IO.Directory]::CreateDirectory($folder)
+            $link = Join-Path $folder 'buddy.lnk'
+            $original = $null
+            if ([IO.File]::Exists($link)) { $original = [IO.File]::ReadAllBytes($link) }
+            $undoLinks.Push(@{ Path = $link; Bytes = $original })
+            $shortcut = $shell.CreateShortcut($link)
+            $shortcut.TargetPath = Join-Path $app 'buddy.cmd'
+            $shortcut.WorkingDirectory = $app
+            $shortcut.IconLocation = (Join-Path $runtime 'opencode.exe') + ',0'
+            $shortcut.Save()
+        }
+    } catch {
+        # Undo only completed moves, in reverse order, including a half-finished pair.
+        foreach ($move in $undoMoves) {
+            try { [IO.Directory]::Move($move.From, $move.To) } catch { $keepBackup = $true }
+        }
+        foreach ($link in $undoLinks) {
+            try {
+                if ($null -eq $link.Bytes) { [IO.File]::Delete($link.Path) }
+                else { [IO.File]::WriteAllBytes($link.Path, $link.Bytes) }
+            } catch { $keepBackup = $true }
+        }
+        if ($keepBackup) { $failure = 'Could not restore the full install from the backup in staging.' }
+        Write-Host $failure
+        if ($invokedAsFile) { exit 1 }
+        return
+    } finally {
+        if ($downloads -and [IO.Directory]::Exists($downloads)) {
+            Remove-Item -LiteralPath $downloads -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($stage -and !$keepBackup -and [IO.Directory]::Exists($stage)) {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($lock) {
+            $lock.Dispose()
+            # Remove staging only if it is empty; a concurrent installer may have acquired it.
+            try { [IO.Directory]::Delete($staging) } catch [IO.IOException] {}
+        }
+    }
+
+    if ([IO.Directory]::Exists($downloads) -or [IO.Directory]::Exists($stage)) {
+        Write-Host 'buddy is installed, but could not remove the temporary install files.'
+        if ($invokedAsFile) { exit 1 }
+        return
+    }
+
+    try {
+        $originalHome = $env:BUDDY_HOME
+        Push-Location -LiteralPath $app
+        try {
+            if ($originalHome) { $env:BUDDY_HOME = $root }
+            Write-Host 'buddy is installed. Starting it now...'
+            # Handle buddy's exit code here even when PowerShell 7 treats native exits as errors.
+            $PSNativeCommandUseErrorActionPreference = $false
+            & cmd.exe /c .\buddy.cmd
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host 'buddy is installed. Start it any time from the buddy icon on your desktop.'
+                if ($invokedAsFile) { exit 0 }
+            }
+        } finally {
+            $env:BUDDY_HOME = $originalHome
+            Pop-Location
+        }
+    } catch {
+        Write-Host 'Could not start buddy.'
+        if ($invokedAsFile) { exit 1 }
+    }
+} ($MyInvocation.MyCommand -is [Management.Automation.ExternalScriptInfo])

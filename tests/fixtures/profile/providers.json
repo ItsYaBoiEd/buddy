@@ -1,0 +1,9 @@
+[
+  {
+    "name": "Local preset",
+    "baseURL": "http://127.0.0.1:0/v1",
+    "model": "fixture-chat",
+    "keyPage": "Local preset key page",
+    "note": "Local preset setup note"
+  }
+]

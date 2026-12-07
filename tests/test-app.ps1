@@ -1,0 +1,611 @@
+$ErrorActionPreference = 'Stop'
+$fixtures = Join-Path $PSScriptRoot 'fixtures'
+$app = Join-Path (Split-Path $PSScriptRoot -Parent) 'app'
+$scratch = [IO.Path]::GetFullPath((Join-Path $fixtures '.scratch'))
+$temp = Join-Path $scratch ('buddy tests ' + [guid]::NewGuid().ToString('N'))
+$utf8 = New-Object Text.UTF8Encoding($false)
+$psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
+$cleared = @('OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME', 'OPENCODE_SERVER', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_SERVER_NEW')
+$snapshot = @{}
+foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT')) {
+    $snapshot[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$listener = $null
+$server = $null
+$switchHint = "If buddy says it's busy, type /models in buddy to switch to another model."
+
+function Assert($Condition, [string]$Label) {
+    if (-not $Condition) { throw "Failed: $Label" }
+}
+
+function Assert-Exit([int]$Actual, [int]$Expected, $Output, [string]$Label) {
+    if ($Actual -ne $Expected) {
+        throw "$Label exited $Actual (expected $Expected). $($Output -join [Environment]::NewLine)"
+    }
+}
+
+function Install-App([string]$Name) {
+    $env:BUDDY_HOME = Join-Path $temp $Name
+    $install = Join-Path $env:BUDDY_HOME 'app'
+    $profileDir = Join-Path $install 'profile'
+    $null = [IO.Directory]::CreateDirectory($install)
+    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'buddy.cmd', 'search.json') {
+        [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
+    }
+    Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
+    Copy-Item -LiteralPath (Join-Path $fixtures 'profile') -Destination $profileDir -Recurse
+    foreach ($level in 'chat', 'ask', 'full') {
+        $relative = "profile\levels\$level.json"
+        [IO.File]::Copy((Join-Path $app $relative), (Join-Path $install $relative))
+    }
+    $providerFile = Join-Path $profileDir 'providers.json'
+    $providers = [IO.File]::ReadAllText($providerFile).Replace('http://127.0.0.1:0/v1', $url)
+    [IO.File]::WriteAllText($providerFile, $providers, $utf8)
+    return $install
+}
+
+function Invoke-Prompts([string[]]$Answers) {
+    $file = Join-Path $temp 'answers.json'
+    [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $Answers), $utf8)
+    & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'setup.ps1') $file
+}
+
+function Check-KeenableSetup {
+    $install = Install-App 'Keenable setup'
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $installed = Join-Path $config 'keenable-key.txt'
+    $setup = Join-Path $install 'setup.ps1'
+    # Read-Host adds the final colon in the console.
+    $prompt = 'PROMPT Web search uses Keenable, free with no key. For a bigger allowance, paste a free Keenable key (get one at https://keenable.ai), or press Enter to skip'
+    $retry = "That doesn't look like a Keenable key (they start with keen_). Try again or press Enter to skip."
+    $valid = 'keen_' + [guid]::NewGuid().ToString('N')
+    $invalid = 'KEEN_' + [guid]::NewGuid().ToString('N')
+    $file = Join-Path $temp 'search key input.txt'
+    $argsForSetup = @('-BaseUrl', $url, '-Model', 'fixture-chat', '-KeyFile', $keyFile, '-Level', 'ask', '-NonInteractive')
+
+    $out = Invoke-Prompts @('1', $key, '', '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'skip optional key on first setup'
+    $position = [array]::IndexOf($out, $prompt)
+    $levelPosition = [array]::IndexOf($out, 'PROMPT Freedom level [2]')
+    Assert ($levelPosition -ge 0 -and $position -gt $levelPosition -and $out[$position + 1] -ceq 'HIDDEN INPUT') 'masked Keenable prompt after freedom level'
+    Assert (-not [IO.File]::Exists($installed)) 'skipping on first setup leaves search keyless'
+
+    $out = Invoke-Prompts @('', '', '', '', $invalid, $valid)
+    Assert (-not ($out -join ' ').Contains($valid) -and -not ($out -join ' ').Contains($invalid)) 'search key input stays out of console output'
+    Assert-Exit $LASTEXITCODE 0 $out 'retry search key then paste'
+    $position = [array]::IndexOf($out, $retry)
+    $masked = @($prompt, 'HIDDEN INPUT') -join "`n"
+    Assert ($position -ge 2 -and ($out[($position - 2)..($position - 1)] -join "`n") -ceq $masked -and
+        ($out[($position + 1)..($position + 2)] -join "`n") -ceq $masked) 'bad search key explains the prefix and repeats the masked prompt'
+    Assert ([IO.File]::Exists($installed) -and [IO.File]::ReadAllText($installed) -ceq $valid) 'pasted search key is installed'
+
+    $previous = $valid + [Environment]::NewLine
+    [IO.File]::WriteAllText($installed, $previous, $utf8)
+    $out = Invoke-Prompts @('', '', '', '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'skip with an installed search key'
+    Assert ($out -ccontains $prompt -and [IO.File]::ReadAllText($installed) -ceq $previous) 'skipping preserves the installed search key byte for byte'
+    $out = Invoke-Prompts @('', '', '', '', 'clear')
+    Assert-Exit $LASTEXITCODE 0 $out 'clear search key interactively'
+    Assert (-not [IO.File]::Exists($installed)) 'clear removes the installed search key'
+
+    [IO.File]::WriteAllText($file, $valid + [Environment]::NewLine, $utf8)
+    $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -KeenableKeyFile $file
+    Assert (-not ($out -join ' ').Contains($valid)) 'scripted setup keeps the search key out of output'
+    Assert-Exit $LASTEXITCODE 0 $out 'scripted search key file'
+    Assert ([IO.File]::Exists($installed) -and [IO.File]::ReadAllText($installed) -ceq $valid) 'scripted setup installs the key without the input file newline'
+    [IO.File]::WriteAllText($file, $invalid, $utf8)
+    $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -KeenableKeyFile $file
+    Assert (-not ($out -join ' ').Contains($invalid)) 'invalid search key stays out of output'
+    Assert-Exit $LASTEXITCODE 1 $out 'invalid scripted search key'
+    Assert ($out -ccontains $retry -and [IO.File]::ReadAllText($installed) -ceq $valid) 'invalid key file reports the prefix error and preserves the installed key'
+    $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -ClearKeenableKey
+    Assert-Exit $LASTEXITCODE 0 $out 'scripted clear'
+    Assert (-not [IO.File]::Exists($installed)) 'scripted clear removes the installed search key'
+
+    $active = Join-Path $config 'opencode.json'
+    [IO.File]::WriteAllText($active, '{}')
+    $null = [IO.Directory]::CreateDirectory("$installed.tmp")
+    [IO.File]::WriteAllText($file, $valid, $utf8)
+    $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -KeenableKeyFile $file
+    Assert-Exit $LASTEXITCODE 1 $out 'obstructed search key temporary file'
+    Assert ([IO.File]::ReadAllText($active) -ceq '{}' -and -not [IO.File]::Exists($installed)) 'failed search key save leaves opencode.json in place'
+    Write-Output 'PASS Keenable setup accepts, skips, retries and clears masked keys, handles scripted switches and saves the key before opencode.json.'
+}
+
+function Read-Json([string]$Path) {
+    ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))
+}
+
+function Read-Config {
+    # Windows PowerShell's ConvertFrom-Json rejects model keys that differ only by case.
+    Add-Type -AssemblyName System.Web.Extensions
+    $reader = [Web.Script.Serialization.JavaScriptSerializer]::new()
+    return $reader.DeserializeObject([IO.File]::ReadAllText((Join-Path $config 'opencode.json')))
+}
+
+function Check-PresetAddresses {
+    $install = Install-App 'preset addresses'
+    $presets = Read-Json (Join-Path $app 'profile\providers.json')
+    $groqUrl = 'https://api.groq.com/openai/v1'
+    $othersWithBytes = @($presets | Where-Object { $_.baseURL -ne $groqUrl -and $_.PSObject.Properties['toolOutputBytes'] })
+    Assert ($othersWithBytes.Count -eq 0) 'only Groq ships a tool output limit'
+    $presets += @{baseURL = 'invalid address'; limit = @{context = 7000; output = 2048}; toolOutputBytes = 4000}
+    $presets += @{baseURL = 'https://fixture.example/v1'; toolOutputBytes = 1234}
+    $providerFile = Join-Path $install 'profile\providers.json'
+    [IO.File]::WriteAllText($providerFile, (ConvertTo-Json -InputObject $presets -Depth 4), $utf8)
+
+    # Exercise setup with the literal addresses, without contacting any provider.
+    function Invoke-WebRequest($Uri, $Method, $Headers, $ContentType, $Body, $TimeoutSec, $MaximumRedirection, $UseBasicParsing) {
+        if ($Method -eq 'GET') {
+            return @{RawContentStream = [IO.MemoryStream]::new($utf8.GetBytes('{"data":[{"id":"extra"}]}'))}
+        }
+        return @{StatusCode = 200; Content = '{"choices":[{}]}'}
+    }
+
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $keyFile = Join-Path $temp 'address fixture key'
+    [IO.File]::WriteAllText($keyFile, 'fixture', $utf8)
+    foreach ($case in @(
+        @('https://api.groq.com:443/openai/v1', 7000, 2048, 4000),
+        @('https://API.GROQ.COM/openai/v1', 7000, 2048, 4000),
+        @('https://api.groq.com/OPENAI/v1//', 7000, 2048, 4000),
+        @('http://api.groq.com/openai/v1', 65536, 8192, $null),
+        @('https://api.groq.com:444/openai/v1', 65536, 8192, $null),
+        @('https://other.example/openai/v1', 65536, 8192, $null),
+        @('https://api.groq.com/openai/v2', 65536, 8192, $null),
+        @('invalid address', 65536, 8192, $null),
+        @('https://openrouter.ai/api/v1', 65536, 8192, $null),
+        @('https://fixture.example/v1', 65536, 8192, 1234)
+    )) {
+        $address, $context, $output, $bytes = $case
+        $out = & (Join-Path $install 'setup.ps1') -BaseUrl $address -Model fixture-chat -KeyFile $keyFile -Level chat -NonInteractive 6>&1
+        Assert-Exit $LASTEXITCODE 0 $out "setup at $address"
+        $json = Read-Config
+        $models = $json.providers.buddy.models
+        Assert ($models.Count -eq 2) "chat and discovered model at $address"
+        foreach ($model in $models.Values) {
+            Assert ($model.limit.context -eq $context -and $model.limit.output -eq $output) "limits at $address (expected $context/$output, got $($model.limit.context)/$($model.limit.output))"
+        }
+        if ($null -eq $bytes) {
+            Assert (-not $json.ContainsKey('tool_output')) "no tool_output at $address"
+        } else {
+            Assert ($json.tool_output.Count -eq 1 -and $json.tool_output.max_bytes -is [int] -and $json.tool_output.max_bytes -eq $bytes) "tool_output.max_bytes at $address"
+        }
+    }
+    Write-Output 'PASS preset URI matching, model limits and optional tool_output.max_bytes in opencode.json.'
+}
+
+function Check-PresetLimits {
+    $install = Install-App 'preset limits'
+    $providerFile = Join-Path $install 'profile\providers.json'
+    $presets = Read-Json $providerFile
+    $presets[0].baseURL = "$url/OTHER//"
+    $presets[0] | Add-Member -NotePropertyName limit -NotePropertyValue @{context = 7000; output = 2048}
+    [IO.File]::WriteAllText($providerFile, (ConvertTo-Json -InputObject @($presets) -Depth 4), $utf8)
+
+    $setup = Join-Path $install 'setup.ps1'
+    $out = & powershell.exe @psArgs $setup -BaseUrl "$url/other/" -Provider Other -Model fixture-chat -KeyFile $keyFile -Level chat -NonInteractive
+    Assert-Exit $LASTEXITCODE 0 $out 'setup with preset limits and Other'
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $models = (Read-Config).providers.buddy.models
+    Assert ($models.ContainsKey('chat') -and $models.Count -gt 1) 'chat and listed models present'
+    foreach ($name in $models.Keys) {
+        $limit = $models[$name].limit
+        Assert ($limit.context -eq 7000 -and $limit.output -eq 2048) "preset limits for $name (got $($limit.context)/$($limit.output))"
+    }
+    Write-Output 'PASS preset limits apply to chat and every listed model when setup selects Other.'
+}
+
+function Check-ToolsDisabled {
+    $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
+    Assert ($settings.tools -is [bool] -and -not $settings.tools) 'saved tools disabled'
+    $permissions = (Read-Config).permissions
+    Assert ($permissions -is [array] -and $permissions.Count -eq 1) 'only one no-tools permission'
+    $rule = $permissions[0]
+    Assert ($rule.Keys.Count -eq 3 -and $rule.action -ceq '*' -and $rule.resource -ceq '*' -and $rule.effect -ceq 'deny') 'carry on denies every tool and resource'
+}
+
+function Check-ListedModels($OutputLines) {
+    $json = Read-Config
+    $models = $json.providers.buddy.models
+    Assert ($json.model -ceq 'buddy/chat' -and $models.chat.modelID -ceq 'fixture-chat') 'picked model stays the default'
+    $lettersAndDigits = 'A_' + [char]0x03B2 + [char]::ConvertFromUtf32(0x1D7D9)
+    $keys = @('chat', ($lettersAndDigits + '-'), 'CHAT', 'Fixture-chat', 'a-b', 'a-b-2', 'a-b-3', 'a-b-4', 'chat-2', 'chat-2-2')
+    $ids = @('fixture-chat', ($lettersAndDigits + [char]::ConvertFromUtf32(0x1F680)), 'CHAT', 'Fixture-chat', 'a-b', 'a-b-2', 'a.b', 'a/b', 'chat', 'chat-2')
+    $tail = 1..21 | ForEach-Object { 'm{0:00}' -f $_ }
+    $keys += $tail
+    $ids += $tail
+    Assert ([StringComparer]::Ordinal.Equals(($models.Keys -join '|'), ($keys -join '|'))) '30 eligible extras in ordinal order with unique keys'
+    Assert ($OutputLines[-2] -ceq $switchHint -and $OutputLines[-1] -ceq 'All set.') 'switch hint before final line'
+    for ($i = 1; $i -lt $keys.Count; $i++) {
+        $entry = $models[$keys[$i]]
+        Assert ($entry.modelID -ceq $ids[$i] -and $entry.name -ceq $ids[$i]) "model ID and name for $($keys[$i])"
+        Assert ($entry.limit.context -eq 65536 -and $entry.limit.output -eq 8192) "limits for $($keys[$i])"
+    }
+}
+
+function Check-Probes([int]$Offset, [string]$Model, [string]$BasePath = '/v1') {
+    $received = $requests.ToArray()
+    Assert ($received.Count -eq $Offset + 3) 'two completion probes followed by one model lookup'
+    foreach ($request in $received[$Offset..($Offset + 1)]) {
+        Assert ($request.Method -ceq 'POST' -and $request.Path -ceq "$BasePath/chat/completions") 'POST endpoint'
+        Assert $request.Valid 'bearer token'
+        $body = $request.Body
+        Assert ($body.model -ceq $Model -and -not ($body.PSObject.Properties.Name -like '*token*')) 'probe model and no token limit'
+        Assert ($body.messages.Count -eq 1 -and $body.messages[0].role -ceq 'user' -and $body.messages[0].content -ceq 'Reply with the single word OK.') 'probe message'
+    }
+    Assert (-not $received[$Offset].Body.tools) 'plain probe first'
+    $tools = $received[$Offset + 1].Body.tools
+    Assert ($tools.Count -eq 1 -and $tools[0].type -ceq 'function') 'one function in second probe'
+    $function = $tools[0].function
+    Assert ($function.name -ceq 'web_search' -and $function.description -ceq 'Search the web') 'probe tool name and description'
+    $schema = $function.parameters
+    Assert ($schema.type -ceq 'object' -and $schema.properties.query.type -ceq 'string' -and ($schema.required -join ',') -ceq 'query') 'probe tool schema'
+    $lookup = $received[$Offset + 2]
+    Assert ($lookup.Method -ceq 'GET' -and $lookup.Path -ceq "$BasePath/models" -and $lookup.Valid) 'authenticated GET /models'
+}
+
+function Check-ProbeResponses([hashtable[]]$Replies, [string]$ExpectedProbes, [string[]]$ExpectedOutput, [int]$ExitCode = 0) {
+    $offset = $requests.Count
+    foreach ($reply in $Replies) { $providerReplies.Enqueue($reply) }
+    $out = & powershell.exe @psArgs $setup -BaseUrl $url -Model fixture-chat -KeyFile $keyFile -Level ask -NonInteractive
+    $actualExit = $LASTEXITCODE
+    $outputText = $out -join [Environment]::NewLine
+    Assert (-not $outputText.Contains($key)) 'setup keeps the key out of output'
+    Assert-Exit $actualExit $ExitCode $out "setup for $ExpectedProbes"
+    Assert ($outputText -ceq ($ExpectedOutput -join [Environment]::NewLine)) "unexpected output for ${ExpectedProbes}: $outputText"
+    $probes = $requests.ToArray() | Select-Object -Skip $offset | ForEach-Object {
+        if ($_.Method -ceq 'GET' -and $_.Path -ceq '/v1/models' -and $_.Valid) { 'models' }
+        elseif ($_.Body.tools) { 'tools' } else { 'plain' }
+    }
+    if ($ExitCode -eq 0) { $ExpectedProbes += ' models' }
+    Assert (($probes -join ' ') -ceq $ExpectedProbes) "expected $ExpectedProbes, got $probes"
+}
+
+try {
+    $null = [IO.Directory]::CreateDirectory($temp)
+    $env:TEMP = $temp
+    $env:TMP = $temp
+    $url = 'http://127.0.0.1:0/v1'
+    Check-PresetAddresses
+    $install = Install-App 'launcher'
+    # Stop at the first prompt so the menu can be checked without a provider.
+    $out = Invoke-Prompts @()
+    $menuIndex = [array]::IndexOf($out, '1 Local preset')
+    Assert ($menuIndex -gt 0 -and $out[$menuIndex - 1] -ceq "Free options change fast. What's free right now: https://discord.gg/3uSVKsGfNF") 'free-options line directly above the provider menu'
+    Write-Output 'PASS interactive setup prints the free-options line directly above the provider menu.'
+
+    $launcher = Join-Path $install 'buddy.cmd'
+    $out = & $launcher
+    Assert-Exit $LASTEXITCODE 1 $out 'missing runtime'
+    Assert ($out -ccontains "buddy isn't installed properly: run the install line again.") 'missing runtime message'
+
+    $runtime = Join-Path $env:BUDDY_HOME 'runtime'
+    $null = [IO.Directory]::CreateDirectory($runtime)
+    $exe = Join-Path $runtime 'opencode.exe'
+    & powershell.exe -NoProfile -NonInteractive -Command {
+        param($Source, $Output)
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        Add-Type -TypeDefinition ([IO.File]::ReadAllText($Source)) -ReferencedAssemblies System.Web.Extensions -OutputType ConsoleApplication -OutputAssembly $Output
+    } -Args (Join-Path $fixtures 'fake-opencode.cs'),$exe
+    Assert-Exit $LASTEXITCODE 0 '' 'compile fake runtime'
+    $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'launch.json'
+    $env:BUDDY_TEST_SESSIONS = Join-Path $temp 'sessions.txt'
+    [IO.File]::WriteAllText($env:BUDDY_TEST_SESSIONS, '', $utf8)
+    $env:BUDDY_TEST_SETUP_LOG = Join-Path $temp 'setup.jsonl'
+    $env:BUDDY_TEST_SETUP_FAIL = $null
+    [IO.File]::Copy((Join-Path $fixtures 'record-setup.ps1'), (Join-Path $install 'setup.ps1'), $true)
+    foreach ($name in $cleared) { [Environment]::SetEnvironmentVariable($name, 'inherited', 'Process') }
+    $out = & $launcher
+    Assert-Exit $LASTEXITCODE 17 $out 'first launch'
+    $command = Read-Json $env:BUDDY_TEST_SETUP_LOG
+    Assert (($command[1..5] -join '|') -ieq "-NoProfile|-ExecutionPolicy|Bypass|-File|$install\setup.ps1") 'setup invocation'
+    $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+    $work = Join-Path $env:BUDDY_HOME 'work'
+    Assert (($capture.args -join '|') -ceq "$work|--standalone") "empty history launch arguments: $($capture.args -join ' ')"
+    $probe = Read-Json ($env:BUDDY_TEST_CAPTURE + '.session')
+    Assert (($probe.args -join '|') -ceq 'session|list|--standalone') 'session list arguments'
+    Assert ($probe.cwd -ieq $work -and $probe.env.PWD -ieq $work) 'session list working folder and PWD'
+    Assert ($capture.cwd -ieq $work -and $capture.env.PWD -ieq $work) 'working folder and PWD'
+    $searchConfig = Join-Path $install 'search.json'
+    Assert ($probe.env.OPENCODE_CONFIG -ieq $searchConfig -and $capture.env.OPENCODE_CONFIG -ieq $searchConfig) 'both invocations use the installed search.json'
+    foreach ($name in $cleared) {
+        if ($name -ne 'OPENCODE_CONFIG') { Assert ($null -eq $capture.env.$name) "cleared $name" }
+    }
+    foreach ($name in 'CONFIG_PROJECT_DISABLE', 'DISABLE_CLAUDE_CODE', 'DISABLE_AUTOUPDATE', 'DISABLE_FREE_MODELS') {
+        Assert ($capture.env."OPENCODE_$name" -ceq '1') "OPENCODE_$name"
+    }
+    $folders = @{XDG_CONFIG_HOME = 'config'; XDG_DATA_HOME = 'data'; XDG_CACHE_HOME = 'cache'; XDG_STATE_HOME = 'state'; TEMP = 'tmp'; TMP = 'tmp'}
+    foreach ($name in $folders.Keys) {
+        $path = Join-Path $env:BUDDY_HOME ('home\' + $folders[$name])
+        Assert ($capture.env.$name -ieq $path -and [IO.Directory]::Exists($path)) "$name folder"
+    }
+    $env:ERRORLEVEL = '0'
+    $legacy = Join-Path $env:BUDDY_HOME 'home\config\opencode\opencode.json'
+    [IO.File]::WriteAllText($legacy, '{"websearch":{"provider":"tavily"}}', $utf8)
+    [IO.File]::WriteAllLines($env:BUDDY_TEST_SESSIONS, @('History', "ses_example`tGreeting"), $utf8)
+    $out = & $launcher
+    Assert-Exit $LASTEXITCODE 17 $out 'configured launch with inherited ERRORLEVEL'
+    $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($capture.args -join '|') -ceq "$work|--standalone|--continue") 'resume when a line starts with ses_'
+    Assert (([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)).Count -eq 1) 'setup skipped with config'
+    $probe = Read-Json ($env:BUDDY_TEST_CAPTURE + '.session')
+    Assert ($probe.env.OPENCODE_CONFIG -ieq $searchConfig -and $capture.env.OPENCODE_CONFIG -ieq $searchConfig) 'existing homes use the installed search.json'
+    [IO.File]::WriteAllLines($env:BUDDY_TEST_SESSIONS, @(' ses_indented', 'SES_uppercase'), $utf8)
+    $out = & $launcher --setup
+    Assert-Exit $LASTEXITCODE 17 $out 'forced setup'
+    $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($capture.args -join '|') -ceq "$work|--standalone") 'ignore lines without the exact session prefix'
+    Assert (([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)).Count -eq 2) 'forced setup reruns'
+    $env:BUDDY_TEST_SESSIONS = $null
+    $out = & $launcher 2>&1
+    Assert-Exit $LASTEXITCODE 17 $out 'launch after session list failure'
+    Assert (-not $out) 'session list output and error stay out of the terminal'
+    $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($capture.args -join '|') -ceq "$work|--standalone") 'discard partial session list on failure'
+    $env:BUDDY_TEST_SETUP_FAIL = '1'
+    $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'unexpected launch.json'
+    $out = & $launcher --setup
+    Assert-Exit $LASTEXITCODE 1 $out 'setup failure'
+    Assert (-not [IO.File]::Exists($env:BUDDY_TEST_CAPTURE)) 'setup failure stops launch'
+    Write-Output 'PASS launcher: empty history, resume, ignored prefixes, failed session list, setup, private environment, cwd, exit 17 and missing-runtime exit 1.'
+
+    $shortcutDir = Join-Path $temp 'shortcuts'
+    $null = [IO.Directory]::CreateDirectory($shortcutDir)
+    foreach ($mode in 'Yes', 'EraseChats', 'Decline', 'Default') {
+        # Reinstall the app into the retained home before testing -EraseChats.
+        if ($mode -eq 'EraseChats') {
+            $null = [IO.Directory]::CreateDirectory($install)
+            [IO.File]::Copy((Join-Path $app 'uninstall.ps1'), (Join-Path $install 'uninstall.ps1'))
+        } else {
+            $install = Install-App "uninstall $mode"
+        }
+        foreach ($child in 'runtime', 'work', 'home\data') {
+            $dir = [IO.Directory]::CreateDirectory((Join-Path $env:BUDDY_HOME $child))
+            [IO.File]::WriteAllText((Join-Path $dir.FullName 'sentinel'), $child)
+        }
+        foreach ($folder in 'DesktopDirectory', 'Programs') {
+            [IO.File]::WriteAllText((Join-Path $shortcutDir "$folder.lnk"), 'test shortcut')
+        }
+        $out = & powershell.exe @psArgs (Join-Path $fixtures 'uninstall-driver.ps1') (Join-Path $install 'uninstall.ps1') $mode $shortcutDir
+        Assert-Exit $LASTEXITCODE 0 $out "uninstall $mode"
+        Assert (-not [IO.Directory]::Exists($install) -and -not [IO.Directory]::Exists((Join-Path $env:BUDDY_HOME 'runtime'))) 'app and runtime removed'
+        Assert ((Get-ChildItem -LiteralPath $shortcutDir -File | Measure-Object).Count -eq 0) 'both shortcuts removed'
+        Assert ($out -ccontains "Removed $install") 'reported app removal'
+        $runtimeIndex = [array]::IndexOf($out, "Removed $env:BUDDY_HOME\runtime")
+        Assert ($runtimeIndex -ge 0 -and [array]::IndexOf($out, "Removed $install") -gt $runtimeIndex) 'runtime removed before app'
+        if ($mode -in 'Yes', 'Default') {
+            Assert ([IO.File]::Exists((Join-Path $env:BUDDY_HOME 'home\data\sentinel')) -and [IO.File]::Exists((Join-Path $env:BUDDY_HOME 'work\sentinel'))) 'retained home and work'
+            Assert ((Get-ChildItem -LiteralPath (Join-Path $env:BUDDY_HOME 'home\tmp') | Measure-Object).Count -eq 0) 'temporary uninstall copy cleaned up'
+        } else {
+            Assert (-not [IO.Directory]::Exists($env:BUDDY_HOME)) 'root removed'
+            Assert ($out -ccontains "Removed $env:BUDDY_HOME") 'reported root removal'
+        }
+        if ($mode -in 'Decline', 'Default') {
+            Assert ($out -ccontains "PROMPT Keep your chats, settings and the files in buddy's folder ($env:BUDDY_HOME\work)? (Y/n)") 'uninstall prompt includes full work path'
+        }
+        $removed = "Removed your chats, settings and buddy's folder."
+        if ($mode -eq 'Decline') {
+            Assert ($out[-1] -ceq $removed) 'reported interactive erasure after root removal'
+        } else {
+            Assert ($out -cnotcontains $removed) 'erasure summary only for interactive n'
+        }
+    }
+    Write-Output 'PASS uninstall: both shortcuts, runtime and app removed, -Yes kept home and work, -EraseChats and interactive n removed the root.'
+
+    $portFinder = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $portFinder.Start()
+    $port = $portFinder.LocalEndpoint.Port
+    $portFinder.Stop()
+    $url = "http://127.0.0.1:$port/v1"
+    $listener = [Net.HttpListener]::new()
+    $listener.Prefixes.Add("http://127.0.0.1:$port/")
+    $listener.Start()
+    $key = [guid]::NewGuid().ToString('N')
+    $keyFile = Join-Path $temp 'input key.txt'
+    [IO.File]::WriteAllText($keyFile, $key + [Environment]::NewLine, $utf8)
+    $requests = [Collections.Concurrent.ConcurrentQueue[object]]::new()
+    $providerReplies = [Collections.Concurrent.ConcurrentQueue[hashtable]]::new()
+    $env:BUDDY_TEST_NO_WAIT = '1'
+    $server = [PowerShell]::Create()
+    $null = $server.AddCommand((Join-Path $fixtures 'provider-stub.ps1')).AddArgument($listener).AddArgument($key).AddArgument($requests).AddArgument($providerReplies)
+    $pending = $server.BeginInvoke()
+
+    Check-PresetLimits
+    Check-KeenableSetup
+    $install = Install-App 'setup'
+    $setup = Join-Path $install 'setup.ps1'
+    $homeDir = Join-Path $env:BUDDY_HOME 'home'
+    $config = Join-Path $homeDir 'config\opencode'
+    $badKey = Join-Path $temp 'invalid key'
+    $rejectedKey = [guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText($badKey, $rejectedKey, $utf8)
+    $offset = $requests.Count
+    $out = & powershell.exe @psArgs $setup -BaseUrl "$url/" -Model fixture-chat -KeyFile $badKey -Level ask -NonInteractive
+    Assert-Exit $LASTEXITCODE 1 $out '401 setup'
+    Assert ($out -ccontains "That didn't work: 401 The supplied key is invalid.") "HTTP status and provider message, got '$out'"
+    Assert ($requests.Count -eq $offset + 1 -and -not [IO.Directory]::Exists($homeDir)) '401 writes nothing and skips tools probe'
+
+    $wrongAddress = "That didn't work: the address answered, but not like an OpenAI-compatible service. Check the base URL."
+    foreach ($bodyKind in 'Html', 'WithoutChoices', 'EmptyChoices', 'ObjectChoices') {
+        Check-ProbeResponses @(@{Status = 200; Body = $bodyKind}) 'plain' @($wrongAddress) 1
+        Assert (-not [IO.Directory]::Exists($homeDir)) "invalid $bodyKind response writes nothing"
+    }
+
+    foreach ($variant in 'other', 'unavailable') {
+        $offset = $requests.Count
+        $out = & powershell.exe @psArgs $setup -BaseUrl "$url/$variant/" -Model fixture-chat -KeyFile $keyFile -Level ask -NonInteractive
+        Assert-Exit $LASTEXITCODE 0 $out "setup with $variant model list"
+        if ($variant -eq 'other') {
+            Check-ListedModels $out
+        } else {
+            $json = Read-Config
+            Assert (($json.providers.buddy.models.Keys -join '|') -ceq 'chat' -and $json.model -ceq 'buddy/chat') 'failed lookup writes only chat'
+            Assert (($out -join '|') -ceq 'All set.') 'failed lookup completes quietly'
+        }
+        Check-Probes $offset 'fixture-chat' "/v1/$variant"
+    }
+    Write-Output 'PASS model discovery: authenticated lookup, filtered and sorted alternatives, collision suffixes, 30-model cap, switch hint, and 503 fallback.'
+
+    $privateUrls = @('https://localhost*', 'https://127.*', 'https://10.*', 'https://192.168.*', 'https://169.254.*')
+    $privateUrls += 16..31 | ForEach-Object { "https://172.$_.*" }
+    $privateUrls += 'https://[*', 'https://*.local*', 'https://*.lan*', 'https://*.home*', 'https://*.internal*'
+    $expectedRules = @{
+        chat = '*:*:deny|websearch:*:allow|webfetch:https://*:allow'
+        ask = '*:*:ask|websearch:*:allow|webfetch:https://*:allow|read:*:allow|edit:*:allow|external_directory:*:ask'
+        full = '*:*:allow'
+    }
+    foreach ($level in 'chat', 'ask') {
+        $effect = if ($level -eq 'chat') { 'deny' } else { 'ask' }
+        foreach ($resource in $privateUrls) { $expectedRules[$level] += "|webfetch:${resource}:${effect}" }
+    }
+    $withoutTools = "buddy will chat without tools: no web search, and it can't touch this PC."
+    foreach ($level in 'chat', 'ask', 'full') {
+        $offset = $requests.Count
+        $model = 'fixture-chat'
+        $extra = @()
+        if ($level -eq 'chat') { $extra = @('-Provider', 'Local preset') }
+        $out = & powershell.exe @psArgs $setup -BaseUrl "$url/" -Model $model -KeyFile $keyFile -Level $level -NonInteractive @extra
+        Assert-Exit $LASTEXITCODE 0 $out "setup $level"
+        Assert ($out -ccontains 'All set.') 'completion message'
+        Check-Probes $offset $model
+        Assert ((Get-ChildItem -LiteralPath $homeDir -File -Recurse).Count -eq 5) 'five files written'
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $config 'key.txt'))
+        Assert ([Convert]::ToBase64String($bytes) -ceq [Convert]::ToBase64String($utf8.GetBytes($key))) 'key encoding and length'
+        $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
+        $provider = if ($extra.Count) { 'Local preset' } else { 'Other' }
+        Assert ($settings.provider -ceq $provider -and $settings.baseURL -ceq "$url/" -and $settings.model -ceq $model -and $settings.level -ceq $level) 'saved settings'
+        Assert ($settings.tools -is [bool] -and $settings.tools) 'saved tools enabled'
+        $json = Read-Config
+        Assert ($json.model -ceq 'buddy/chat' -and $json.update -ceq 'disable' -and ($json.instructions -join ',') -ceq 'level.md') 'model, updates and instructions'
+        Assert (-not $json.ContainsKey('websearch') -and $json.providers.buddy.package -ceq '@opencode/ai/providers/openai-compatible') 'search configured by the app and model provider package preserved'
+        $preset = $json.providers.buddy
+        Assert ($preset.settings.apiKey -ceq '{file:key.txt}' -and $preset.settings.baseURL -ceq "$url/") 'provider settings and key reference'
+        Assert ($preset.models.chat.modelID -ceq $model -and $preset.models.chat.limit.context -eq 65536 -and $preset.models.chat.limit.output -eq 8192) 'configured model limits'
+        Assert (($preset.models.Keys -join '|') -ceq 'chat' -and $out -cnotcontains $switchHint) 'empty list writes only chat and skips the hint'
+        Assert ($json.permissions -is [array]) 'permissions array'
+        $rules = ($json.permissions | ForEach-Object { $_.action, $_.resource, $_.effect -join ':' }) -join '|'
+        Assert ($rules -ceq $expectedRules[$level]) "$level permissions and order"
+        $md = [IO.File]::ReadAllText((Join-Path $config 'level.md'))
+        Assert ($md -ceq [IO.File]::ReadAllText((Join-Path $fixtures "profile\levels\$level.md"))) "$level instructions"
+        $agents = Join-Path $config 'AGENTS.md'
+        if ($level -eq 'chat') {
+            Assert ([IO.File]::ReadAllText($agents) -ceq [IO.File]::ReadAllText((Join-Path $fixtures 'profile\AGENTS.md'))) 'initial AGENTS.md'
+            [IO.File]::WriteAllText($agents, 'Personal instructions.', $utf8)
+        } else {
+            Assert ([IO.File]::ReadAllText($agents) -ceq 'Personal instructions.') 'preserved AGENTS.md'
+        }
+
+        $offset = $requests.Count
+        $out = & powershell.exe @psArgs $setup -BaseUrl "$url/" -Model no-tools -KeyFile $keyFile -Level $level -NonInteractive
+        Assert-Exit $LASTEXITCODE 0 $out "carry on at $level"
+        Check-Probes $offset 'no-tools'
+        Assert ($out -ccontains "This model can't use tools, so web search won't work with it. You can pick another model, or carry on without search.") 'tool warning'
+        Assert ($out -ccontains $withoutTools -and $out -ccontains 'All set.') 'no-tools confirmation'
+        Check-ToolsDisabled
+    }
+    Write-Output 'PASS scripted setup: three permission arrays, five files, preserved instructions, both POST bodies, 401 with no writes, and no-tools warning.'
+
+    $ok = @{Status = 200}
+    $limited = @{Status = 429}
+    $unavailable = @{Status = 503}
+    $busy5 = 'The service is busy, trying again in 5 seconds...'
+    $busy10 = 'The service is busy, trying again in 10 seconds...'
+    $busy20 = 'The service is busy, trying again in 20 seconds...'
+    $carryOn = "Couldn't check web search with this model right now; carrying on."
+    $noTools = "This model can't use tools, so web search won't work with it. You can pick another model, or carry on without search."
+    Check-ProbeResponses @(@{Status = 201}, @{Status = 201}) 'plain tools' @('All set.')
+    foreach ($bodyKind in 'Html', 'WithoutChoices') {
+        Check-ProbeResponses @($ok, @{Status = 200; Body = $bodyKind}) 'plain tools' @($wrongAddress, $noTools, $withoutTools, 'All set.')
+        Check-ToolsDisabled
+    }
+    Check-ProbeResponses @($limited, $limited, $ok, $unavailable, $unavailable) 'plain plain plain tools tools tools' @($busy5, $busy10, $busy5, $busy10, 'All set.')
+    Check-ProbeResponses @(@{Status = 503; RetryAfter = 0}, @{Status = 429; RetryAfter = 7}, @{Status = 503; RetryAfter = 90}) 'plain plain plain plain tools' @(
+        'The service is busy, trying again in 0 seconds...'
+        'The service is busy, trying again in 7 seconds...'
+        'The service is busy, trying again in 30 seconds...'
+        'All set.'
+    )
+    Check-ProbeResponses @($limited, $limited, $limited, $limited) 'plain plain plain plain' @($busy5, $busy10, $busy20, "That didn't work: 429 Fixture provider error.") 1
+    Check-ProbeResponses @($ok, $unavailable, $unavailable, $unavailable, $unavailable) 'plain tools tools tools tools' @($busy5, $busy10, $busy20, $carryOn, 'All set.')
+    foreach ($status in 400, 404, 422) {
+        Check-ProbeResponses @($ok, @{Status = $status}) 'plain tools' @($noTools, $withoutTools, 'All set.')
+        Check-ToolsDisabled
+    }
+    Check-ProbeResponses @($ok, @{Status = 500}) 'plain tools' @($carryOn, 'All set.')
+    Write-Output 'PASS setup retries: both probes, Retry-After seconds and cap, four-attempt limit, and tools status messages.'
+
+    foreach ($name in 'level.md', 'AGENTS.md', 'key.txt', 'buddy-settings.json', 'opencode.json') {
+        $install = Install-App "interrupted $name"
+        $homeDir = Join-Path $env:BUDDY_HOME 'home'
+        $config = Join-Path $homeDir 'config\opencode'
+        $null = [IO.Directory]::CreateDirectory($config)
+        $active = Join-Path $config 'opencode.json'
+        [IO.File]::WriteAllText($active, '{}')
+        $folder = if ($name -eq 'buddy-settings.json') { $homeDir } else { $config }
+        $null = [IO.Directory]::CreateDirectory((Join-Path $folder "$name.tmp"))
+        $out = & powershell.exe @psArgs (Join-Path $install 'setup.ps1') -BaseUrl $url -Model fixture-chat -KeyFile $keyFile -Level ask -NonInteractive
+        Assert-Exit $LASTEXITCODE 1 $out "obstructed $name.tmp"
+        Assert ([IO.File]::ReadAllText($active) -ceq '{}') "previous opencode.json survives obstructed $name.tmp"
+    }
+    Write-Output 'PASS setup saves: each of the five temporary paths is required before replacing opencode.json.'
+
+    $install = Install-App 'interactive'
+    $homeDir = Join-Path $env:BUDDY_HOME 'home'
+    $config = Join-Path $homeDir 'config\opencode'
+    $offset = $requests.Count
+    $out = Invoke-Prompts @('1', $rejectedKey, '', '2', 'changed-model', '3', '2', "$url/other", $rejectedKey, 'fixture-chat', '4')
+    Assert-Exit $LASTEXITCODE 1 $out 'quit'
+    Assert (-not [IO.Directory]::Exists($homeDir)) 'quit writes nothing'
+    Assert ($out -ccontains '1 try a different key, 2 change the model, 3 change the service, 4 quit') 'retry menu'
+    $received = $requests.ToArray()
+    Assert ($received.Count -eq $offset + 3 -and $received[$offset + 1].Body.model -ceq 'changed-model' -and $received[$offset + 2].Path -ceq '/v1/other/chat/completions') 'failed probe can change model or service'
+    $out = Invoke-Prompts @('1', $rejectedKey, '', '1', $key, '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'retry key and accept defaults'
+    $text = $out -join "`n"
+    $expected = @('1 Local preset', '2 Other (any OpenAI-compatible service)', 'PROMPT Service', 'Local preset key page', 'Local preset setup note', 'PROMPT API key', 'HIDDEN INPUT', 'PROMPT Model name [fixture-chat]', '401 The supplied key is invalid.', 'PROMPT API key', 'HIDDEN INPUT', ([IO.File]::ReadAllText((Join-Path $fixtures 'profile\levels.txt')).Replace("`r`n", "`n").TrimEnd()), 'PROMPT Freedom level [2]', 'All set.')
+    $cursor = 0
+    foreach ($part in $expected) {
+        $position = $text.Replace("`r`n", "`n").IndexOf($part, $cursor, [StringComparison]::Ordinal)
+        Assert ($position -ge 0) "prompt order: $part"
+        $cursor = $position + $part.Length
+    }
+    $out = Invoke-Prompts @('', '', '', '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'keep all current settings'
+    Assert ($out -ccontains 'PROMPT Service [1]' -and $out -ccontains 'PROMPT API key [Enter keeps the current key]') 'current service and hidden key'
+    $out = Invoke-Prompts @('2', "$url/other", '', $key, 'no-tools', '1', 'fixture-chat', '3', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'change service, key and model'
+    Check-ListedModels $out
+    Assert ($out -ccontains 'Enter a key for this service.' -and $out -ccontains '1 change the model, 2 carry on') 'new URL requires key and offers model retry'
+    $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
+    Assert ($settings.provider -ceq 'Other' -and $settings.baseURL -ceq "$url/other" -and $settings.level -ceq 'full') 'changed settings'
+    Assert ($settings.tools -is [bool] -and $settings.tools) 'replacement model has tools'
+    $out = Invoke-Prompts @('', '', '', 'no-tools', '2', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'carry on after tool error'
+    Assert ($out -ccontains 'PROMPT Freedom level [3]') 'retain current full level'
+    Assert ($out -ccontains $withoutTools) 'interactive no-tools confirmation'
+    Check-ToolsDisabled
+    Write-Output 'PASS prompted setup: provider and level menus, hidden key, retry and quit, defaults, changed URL requires a key, both tool-error choices.'
+
+    $providerReplies.Enqueue($ok)
+    $providerReplies.Enqueue(@{Status = 500})
+    $out = Invoke-Prompts @('', '', '', '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'interactive tools check unavailable'
+    Assert ($out -ccontains $carryOn -and $out -ccontains 'All set.') 'interactive setup carries on after tools server error'
+    Assert ($out -cnotcontains $noTools -and $out -cnotcontains '1 change the model, 2 carry on') 'server error skips tools choices'
+    $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
+    Assert ($settings.tools -is [bool] -and $settings.tools) 'tools remain enabled after server error'
+
+} finally {
+    if ($listener) { $listener.Close() }
+    if ($server) {
+        try { if ($pending) { $null = $server.EndInvoke($pending) } } finally { $server.Dispose() }
+    }
+    foreach ($name in $snapshot.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $snapshot[$name], 'Process')
+    }
+    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($temp)) -ieq $scratch -and [IO.Directory]::Exists($temp)) {
+        Remove-Item -LiteralPath $temp -Recurse -Force
+    }
+}

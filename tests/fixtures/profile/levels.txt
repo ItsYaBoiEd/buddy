@@ -1,0 +1,8 @@
+1 Chat and search
+Chat and look things up online.
+
+2 Ask first
+Work in buddy's folder and ask before running commands.
+
+3 Full freedom
+Let buddy use all its tools.
