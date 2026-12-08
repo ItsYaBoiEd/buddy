@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -e
+
+root=$(realpath -m -- "${BUDDY_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/buddy}")
+export BUDDY_HOME="$root" BUDDY_ACTIVE=1
+
+update_bashrc() (
+    mode=$1
+    rc=$(realpath -m -- "$HOME/.bashrc")
+    [[ -e $rc || $mode != remove ]] || exit 0
+    temp=$(mktemp -- "${rc}.buddy.XXXXXXXX")
+    trap 'rm -f -- "$temp"' EXIT
+    if [[ -e $rc ]]; then
+        # Refuse incomplete or nested markers before replacing anyone's shell settings.
+        awk '
+            /^# >>> buddy >>>$/ { if (inside) exit 1; inside=1; next }
+            /^# <<< buddy <<<$/ { if (!inside) exit 1; inside=0; next }
+            !inside { print }
+            END { if (inside) exit 1 }
+        ' "$rc" > "$temp"
+    fi
+    if [[ $mode != remove ]]; then
+        cat >> "$temp" <<'BUDDY_PATH'
+# >>> buddy >>>
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+BUDDY_PATH
+        if [[ $mode == on ]]; then
+            cat >> "$temp" <<'BUDDY_SSH'
+if [ -n "$SSH_TTY" ] && [ -z "$BUDDY_ACTIVE" ] && [ -t 0 ] && [ -t 1 ]; then "$HOME/.local/bin/buddy"; fi
+BUDDY_SSH
+        fi
+        echo '# <<< buddy <<<' >> "$temp"
+    fi
+    if [[ -e $rc ]]; then
+        cmp -s -- "$temp" "$rc" && exit 0
+        chmod --reference="$rc" -- "$temp"
+    fi
+    mv -fT -- "$temp" "$rc"
+)
+
+stop_buddy() {
+    local mode=$1 pattern process_pattern waited
+    pattern=$(printf '%s' "$root/runtime/opencode" | sed 's/[][\.^$*+?(){}|\\]/\\&/g')
+    process_pattern="(^|[[:space:]])${pattern}([[:space:]]|$)"
+    for ((waited=0; ; waited++)); do
+        if pgrep -u "$(id -u)" -f -- "$process_pattern" >/dev/null; then
+            case $waited in
+                0)
+                    if [[ $mode == uninstall ]]; then
+                        echo 'Closing buddy, which is still open in another session.'
+                    else
+                        echo 'buddy was still open from an earlier connection. Closing that one so this one carries on.'
+                    fi
+                    pkill -TERM -u "$(id -u)" -f -- "$process_pattern" || [[ $? == 1 ]] ;;
+                10)
+                    pkill -KILL -u "$(id -u)" -f -- "$process_pattern" || [[ $? == 1 ]] ;;
+                15)
+                    if [[ $mode == uninstall ]]; then
+                        echo "Couldn't close buddy. Restart the server, then run buddy --uninstall again." >&2
+                        return 1
+                    fi
+                    echo "Couldn't close the earlier buddy. Restart the server if this keeps happening." >&2
+                    return 0 ;;
+            esac
+            sleep 1
+        else
+            [[ $? == 1 ]]
+            return 0
+        fi
+    done
+}
+
+case ${1:-} in
+    --phone)
+        echo 'On a server, buddy is already reachable from anywhere: in Termius, add this server with your key and tap it.'
+        exit 0 ;;
+    --autostart)
+        case ${2:-} in
+            on|off) update_bashrc "$2" ;;
+            *) echo 'Use buddy --autostart off or buddy --autostart on.' >&2; exit 1 ;;
+        esac
+        exit 0 ;;
+    --uninstall)
+        echo 'Remove buddy and all its chats from this server? (y/N)'
+        read -r answer || exit 0
+        [[ $answer == [yY] ]] || exit 0
+        # Only remove the installation containing this launcher. Protect HOME and its parents.
+        if [[ ! ${BASH_SOURCE[0]} -ef $root/app/buddy.sh || $root == / ||
+              "$(realpath -- "$HOME")/" == "$root/"* ]]; then
+            echo 'Could not identify the buddy install folder.' >&2
+            exit 1
+        fi
+        stop_buddy uninstall
+        update_bashrc remove
+        rm -f -- "$HOME/.local/bin/buddy"
+        rm -rf -- "$root" || [[ -e $root ]]
+        if [[ -e $root ]]; then
+            rm -rf -- "$root"
+        fi
+        echo 'buddy is removed.'
+        exit 0 ;;
+esac
+
+opencode="$root/runtime/opencode"
+if [[ ! -x $opencode ]]; then
+    echo "buddy isn't installed properly: run the install line again." >&2
+    exit 1
+fi
+
+unset OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_DB OPENCODE_TEST_HOME
+for name in "${!OPENCODE_SERVER@}"; do unset "$name"; done
+export OPENCODE_CONFIG="$root/app/search.json"
+export XDG_CONFIG_HOME="$root/home/config" XDG_DATA_HOME="$root/home/data"
+export XDG_CACHE_HOME="$root/home/cache" XDG_STATE_HOME="$root/home/state" TMPDIR="$root/home/tmp"
+export OPENCODE_CONFIG_PROJECT_DISABLE=1 OPENCODE_DISABLE_CLAUDE_CODE=1
+export OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_FREE_MODELS=1
+mkdir -p -- "$XDG_CONFIG_HOME/opencode" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$TMPDIR" "$root/work"
+
+if [[ ${1:-} == --setup || ! -f $XDG_CONFIG_HOME/opencode/opencode.json ]]; then
+    "$root/pwsh/pwsh" -NoProfile -File "$root/app/setup.ps1"
+fi
+stop_buddy launch
+cd -- "$root/work"
+args=("$root/work" --standalone)
+sessions=$(mktemp -- "$TMPDIR/buddy-sessions.XXXXXXXX")
+trap 'rm -f -- "$sessions"' EXIT
+if "$opencode" session list --standalone > "$sessions" 2>/dev/null && grep -q '^ses_' "$sessions"; then
+    args+=(--continue)
+fi
+rm -f -- "$sessions"
+trap - EXIT
+exec "$opencode" "${args[@]}"
