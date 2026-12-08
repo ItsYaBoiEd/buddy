@@ -45,12 +45,84 @@ function Install-App([string]$Name) {
     return $install
 }
 
-function Invoke-Prompts([string[]]$Answers, [switch]$PhoneOnly) {
+function Invoke-Prompts([string[]]$Answers, [switch]$PhoneOnly, [string]$Shell = 'powershell.exe') {
     $file = Join-Path $temp 'answers.json'
     [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $Answers), $utf8)
     $switches = @()
     if ($PhoneOnly) { $switches += '-PhoneOnly' }
-    & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'setup.ps1') $file @switches
+    & $Shell @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'setup.ps1') $file @switches
+}
+
+function Check-ServerPhoneChoice {
+    $install = Install-App 'server phone choice'
+    $out = Invoke-Prompts @('3') -PhoneOnly
+    Assert-Exit $LASTEXITCODE 0 $out 'always-on server phone choice'
+    $expected = @(
+        'PROMPT 1 no, 2 yes, on my home Wi-Fi, 3 any time, anywhere (an always-on server) [1]'
+        'Rent any small always-on Linux server (Ubuntu or Debian). Sign in to it and paste this line:'
+        '  curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | bash'
+        'It asks the same questions as here. Then in Termius, add the server (its address, your user name and key) and tap it to open buddy.'
+        'All set.'
+    )
+    Assert (($out[1..($out.Length - 1)] -join "`n") -ceq ($expected -join "`n")) 'server choice prints exactly three lines after the menu'
+    Assert (-not [IO.File]::Exists("$env:BUDDY_HOME.calls")) 'server choice skips elevation'
+    Write-Output 'PASS Windows phone choice 3 prints the server instructions and skips elevation.'
+}
+
+function Check-ServerSetup([string]$Shell = 'pwsh') {
+    $install = Install-App 'server setup'
+    $setup = Join-Path $install 'setup.ps1'
+    foreach ($relative in 'profile\levels.txt', 'profile\levels\full.md') {
+        [IO.File]::Copy((Join-Path $app $relative), (Join-Path $install $relative), $true)
+    }
+    # Record even loading the phone library, including during non-interactive setup.
+    $phoneLog = Join-Path $install 'phone-loaded'
+    [IO.File]::WriteAllText((Join-Path $install 'phone-lib.ps1'), '[IO.File]::WriteAllText((Join-Path $PSScriptRoot "phone-loaded"), "loaded")')
+    $searchKey = 'keen_' + [guid]::NewGuid().ToString('N')
+    $searchFile = Join-Path $temp 'server search key'
+    [IO.File]::WriteAllText($searchFile, $searchKey, $utf8)
+
+    $envBefore = @{}
+    foreach ($name in 'BUDDY_TEST_LINUX', 'BUDDY_HOME', 'XDG_DATA_HOME', 'HOME', 'LOCALAPPDATA') {
+        $envBefore[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+    try {
+        $env:BUDDY_TEST_LINUX = '1'
+        $env:HOME = Join-Path $temp 'server user'
+        $env:LOCALAPPDATA = Join-Path $temp 'Windows data'
+        $env:XDG_DATA_HOME = Join-Path $temp 'server data'
+        $env:BUDDY_HOME = $null
+        $xdgRoot = Join-Path $env:XDG_DATA_HOME 'buddy'
+        $defaultRoot = Join-Path $env:HOME '.local\share\buddy'
+        $customRoot = Join-Path $temp 'custom server root'
+        foreach ($root in $xdgRoot, $customRoot, $defaultRoot) {
+            if ($root -eq $customRoot) { $env:BUDDY_HOME = $customRoot }
+            if ($root -eq $defaultRoot) { $env:XDG_DATA_HOME = $env:BUDDY_HOME = $null }
+            $config = Join-Path $root 'home\config\opencode'
+            $out = & $Shell -NonInteractive @psArgs $setup -BaseUrl $url -KeyFile $keyFile -Model fixture-chat -Level full -KeenableKeyFile $searchFile -NonInteractive
+            Assert-Exit $LASTEXITCODE 0 $out 'scripted server setup'
+            Assert ([IO.File]::Exists((Join-Path $config 'opencode.json'))) "server setup writes under $root"
+            $level = [IO.File]::ReadAllText((Join-Path $config 'level.md'))
+            Assert ($level.Contains('anywhere this account can') -and -not $level.Contains('Windows account')) 'installed full level describes the server account'
+            Assert ([IO.File]::ReadAllText((Join-Path $config 'key.txt')) -ceq $key -and
+                [IO.File]::ReadAllText((Join-Path $config 'keenable-key.txt')) -ceq $searchKey) 'server setup saves both keys'
+            Assert (-not [IO.File]::Exists($phoneLog) -and -not [IO.File]::Exists("$root.calls")) 'scripted server setup skips phone code'
+        }
+
+        $out = Invoke-Prompts @('1', '', '', '3', '') -Shell $Shell
+        Assert-Exit $LASTEXITCODE 0 $out 'interactive server setup'
+        $prompts = @($out -clike 'PROMPT *')
+        # Switching from the saved Other entry to the preset at the same URL keeps the key and model.
+        Assert ($prompts.Count -eq 5 -and $prompts[0] -clike 'PROMPT Service*' -and
+            $prompts[1] -clike 'PROMPT API key*' -and $prompts[2] -clike 'PROMPT Model name*' -and
+            $prompts[3] -clike 'PROMPT Freedom level*' -and $prompts[4] -clike 'PROMPT Web search uses Keenable*') 'same five setup questions and no phone prompt'
+        Assert ("$out".Contains('on this server') -and "$out".Contains('anywhere your account on this server can') -and
+            -not "$out".Contains('this PC') -and -not "$out".Contains('Windows account')) 'server wording in the freedom menu'
+        Assert (-not [IO.File]::Exists($phoneLog) -and -not [IO.File]::Exists("$defaultRoot.calls")) 'interactive server setup skips phone code'
+    } finally {
+        foreach ($name in $envBefore.Keys) { [Environment]::SetEnvironmentVariable($name, $envBefore[$name]) }
+    }
+    Write-Output 'PASS server setup uses all three root settings, saves both keys, displays and installs server wording, and skips phone code.'
 }
 
 function Check-ServiceModelDefaults {
@@ -327,6 +399,9 @@ function Check-ProbeResponses([hashtable[]]$Replies, [string]$ExpectedProbes, [s
 }
 
 try {
+    $setupLines = [IO.File]::ReadAllLines((Join-Path $app 'setup.ps1'))
+    $errorLine = [array]::IndexOf($setupLines, '$ErrorActionPreference = ''Stop''')
+    Assert ($errorLine -ge 0 -and $setupLines[$errorLine + 1] -ceq '$ProgressPreference = ''SilentlyContinue''') 'setup suppresses progress immediately after setting its error preference'
     $null = [IO.Directory]::CreateDirectory($temp)
     $env:TEMP = $temp
     $env:TMP = $temp
@@ -507,6 +582,7 @@ try {
     $pending = $server.BeginInvoke()
 
     Check-PhonePrompts
+    Check-ServerPhoneChoice
     Check-PresetLimits
     Check-KeenableSetup
     $install = Install-App 'setup'
@@ -697,6 +773,7 @@ try {
     Assert ($settings.tools -is [bool] -and $settings.tools) 'tools remain enabled after server error'
 
     Check-ServiceModelDefaults
+    Check-ServerSetup
 } finally {
     if ($listener) { $listener.Stop() }
     if ($server) {

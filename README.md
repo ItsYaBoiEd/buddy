@@ -66,6 +66,21 @@ Run the same PowerShell command to use a new phone key (option **2**) or turn ac
 
 Away from home: Tailscale (free) can connect your phone to your PC from anywhere while the PC is on; buddy doesn't set it up for you.
 
+## buddy on an always-on server
+
+You can reach buddy any time, anywhere, even when your PC is off. You need a small Linux server running Ubuntu or
+Debian that you can sign in to over SSH with a key. Sign in to the server and paste this line.
+
+```sh
+curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | bash
+```
+
+Setup asks the same questions as on your PC. After setup, buddy opens each time you sign in over SSH. In Termius on
+your phone, add the server's address, your user name and your key, then tap the server. On your PC, use SSH from a
+terminal. Your chats on the server are separate from your chats on the PC.
+
+Run `buddy --autostart off` on the server to stop buddy opening at sign-in. Run `buddy --uninstall` to uninstall it.
+
 ## Where your data goes
 
 - Your chats go to the AI service you picked, under that service's own terms.

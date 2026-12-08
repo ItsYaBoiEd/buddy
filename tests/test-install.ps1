@@ -11,6 +11,8 @@ $root = Join-Path $run 'buddy home'
 $hostExe = (Get-Process -Id $PID).Path
 $x64 = 'opencode-windows-x64-baseline.zip'
 $arm = 'opencode-windows-arm64.zip'
+$linuxAssets = @('opencode-linux-x64-baseline.tar.gz', 'opencode-linux-arm64.tar.gz',
+    'powershell-7.7.0-linux-x64.tar.gz', 'powershell-7.7.0-linux-arm64.tar.gz')
 $bundle = 'buddy-1.0.0.zip'
 $marker = Join-Path $root 'launch-marker.txt'
 $variables = @('TEMP', 'TMP', 'BUDDY_HOME', 'BUDDY_RELEASE_BASE', 'BUDDY_TEST_SHORTCUT_DIR',
@@ -23,6 +25,12 @@ function Assert($condition, $message) {
     if (!$condition) { throw $message }
 }
 function Digest($path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+function Read-ShellScript($path) {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+    Assert ($text.StartsWith('#!/usr/bin/env bash' + "`n") -and !$text.Contains("`r")) "Expected BOM-free UTF-8 and LF in $path."
+    return $text
+}
 function Assert-Names($actual, $expected) {
     $a = ($actual | Sort-Object) -join '|'
     $e = ($expected | Sort-Object) -join '|'
@@ -35,9 +43,30 @@ function Run-Child([string[]] $arguments, [int] $code, [string] $line) {
     Assert ($LASTEXITCODE -eq $code -and $output -ccontains $line) (
         "Expected exit $code and '$line', got exit $LASTEXITCODE and [$($output -join ' | ')].")
 }
-function Build([int] $code, [string] $line) {
+function Build([int] $code, [string] $line, [string] $version = '1.0.0') {
     Run-Child @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repo 'release.ps1'),
-        '-Version', '1.0.0', '-OpencodeDir', $mirror) $code $line
+        '-Version', $version, '-OpencodeDir', $mirror) $code $line
+}
+function Test-UpstreamDownloads {
+    $requests = [Collections.Generic.List[string]]::new()
+    function Invoke-WebRequest([switch] $UseBasicParsing, [uri] $Uri, [string] $OutFile) {
+        $requests.Add($Uri.AbsoluteUri)
+        Copy-Item -LiteralPath (Join-Path $mirror ([IO.Path]::GetFileName($OutFile))) -Destination $OutFile
+    }
+    $output = & (Join-Path $repo 'release.ps1') -Version 1.0.0
+    Assert ($output -contains $installLine) 'Release from the fixture upstream failed.'
+    $expectedUrls = foreach ($name in @($arm, $x64) + $linuxAssets) {
+        if ($name.StartsWith('powershell-')) {
+            "https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/$name"
+        } else {
+            "https://github.com/anomalyco/opencode/releases/download/v2.4.5/$name"
+        }
+    }
+    Assert-Names $requests $expectedUrls
+    # This process has already used ZipFile to make the fake runtime archive.
+    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $dist $bundle))
+    try { Assert ($null -ne $zip.GetEntry('app/buddy.sh')) 'The release ZIP used Windows-only path separators.' }
+    finally { $zip.Dispose() }
 }
 function Install([int] $code, [string] $line) {
     Run-Child @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dist 'install.ps1')) $code $line
@@ -77,10 +106,32 @@ try {
     $env:BUDDY_TEST_LAUNCH_FAIL = $null
     $env:PROCESSOR_ARCHITECTURE = 'AMD64'
     $env:PROCESSOR_ARCHITEW6432 = $null
-    foreach ($name in 'release.ps1', 'install.template.ps1', 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
+    foreach ($name in 'release.ps1', 'install.template.ps1', 'install.template.sh', 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
         Copy-Item -LiteralPath (Join-Path $project $name) -Destination $repo
     }
     Copy-Item -LiteralPath (Join-Path $fixtures 'app') -Destination $repo -Recurse
+    Copy-Item -LiteralPath (Join-Path $project 'app/buddy.sh') -Destination (Join-Path $repo 'app')
+    $launcherText = Read-ShellScript (Join-Path $repo 'app/buddy.sh')
+    foreach ($flag in '--setup', '--phone', '--autostart', '--uninstall', '--standalone', '--continue') {
+        Assert ($launcherText.Contains($flag)) "Missing $flag in buddy.sh."
+    }
+    $stop = [regex]::Match($launcherText, '(?ms)^stop_buddy\(\) \{\n(.*?)^\}$').Groups[1].Value
+    Assert ($stop.Contains('buddy was still open from an earlier connection. Closing that one so this one carries on.')) 'Missing Linux launch closing message in the shared stop function.'
+    Assert ($stop.Contains("Couldn't close the earlier buddy. Restart the server if this keeps happening.")) 'Missing Linux launch failure message.'
+    Assert ($stop.Contains('Closing buddy, which is still open in another session.')) 'Missing Linux uninstall closing message.'
+    Assert ($stop.Contains("Couldn't close buddy. Restart the server, then run buddy --uninstall again.")) 'Missing Linux uninstall failure message.'
+    Assert (!$launcherText.Contains('Close buddy first, then run buddy --uninstall again.')) 'Linux uninstall still asks the user to close buddy.'
+    Assert ($launcherText -cmatch '(?ms)^    --uninstall\).*?^        stop_buddy uninstall\n        update_bashrc remove$') 'Linux uninstall must stop buddy before removal.'
+    $setup = $launcherText.IndexOf('"$root/pwsh/pwsh" -NoProfile')
+    $launchStop = $launcherText.IndexOf("`nstop_buddy launch`n")
+    $sessionCheck = $launcherText.IndexOf('"$opencode" session list --standalone')
+    Assert ($setup -ge 0 -and $launchStop -gt $setup -and $sessionCheck -gt $launchStop) 'Linux launch must stop buddy after optional setup and before checking sessions.'
+    $selector = '-u "$(id -u)" -f -- "$process_pattern"'
+    Assert ($stop.Contains('process_pattern="(^|[[:space:]])${pattern}([[:space:]]|$)"') -and
+        $stop.Contains("if pgrep $selector")) 'Linux stop must check this user and runtime path.'
+    Assert ($stop.Contains("pkill -TERM $selector") -and $stop.Contains("pkill -KILL $selector")) 'Linux stop must scope both signals to the same user and runtime path.'
+    Assert ($stop.Contains('for ((waited=0; ; waited++)); do') -and $stop.Contains('sleep 1') -and
+        $stop -cmatch '10\)\s+pkill -KILL ' -and $stop -cmatch '(?s)15\)\s+.*?echo "Couldn''t close buddy[^\n]+\n\s+return 1\b') 'Expected Linux stop to escalate after 10 seconds and give up after 15.'
     $profile = Join-Path $repo 'app\profile'
     [void][IO.Directory]::CreateDirectory($profile)
     [IO.File]::WriteAllText((Join-Path $profile 'config.txt'), 'fixture')
@@ -95,9 +146,12 @@ try {
     [void][IO.Directory]::CreateDirectory($mirror)
     [IO.Compression.ZipFile]::CreateFromDirectory($unpacked, (Join-Path $mirror $x64))
     Copy-Item -LiteralPath (Join-Path $mirror $x64) -Destination (Join-Path $mirror $arm)
+    foreach ($name in $linuxAssets) {
+        Copy-Item -LiteralPath (Join-Path $mirror $x64) -Destination (Join-Path $mirror $name)
+    }
     $testHash = Digest (Join-Path $mirror $x64)
     $env:BUDDY_TEST_OPENCODE_SHA256 = $testHash
-    $assets = @($bundle, $arm, $x64, 'install.ps1')
+    $assets = @($bundle, $arm, $x64, 'install.ps1', 'install.sh') + $linuxAssets
     Build 0 'No release-denylist.txt: skipping the private-string check.'
     Assert-Names (Get-ChildItem -LiteralPath $dist -Name) ($assets + 'SHA256SUMS.txt')
     $privateList = Join-Path $project 'release-denylist.txt'
@@ -108,6 +162,15 @@ try {
     [IO.File]::AppendAllText((Join-Path $mirror $arm), 'changed')
     Build 1 "SHA256 mismatch for $arm."
     Copy-Item -LiteralPath (Join-Path $mirror $x64) -Destination (Join-Path $mirror $arm) -Force
+    foreach ($name in $linuxAssets) {
+        [IO.File]::AppendAllText((Join-Path $mirror $name), 'changed')
+        Build 1 "SHA256 mismatch for $name."
+        Copy-Item -LiteralPath (Join-Path $mirror $x64) -Destination (Join-Path $mirror $name) -Force
+    }
+    foreach ($invalid in "1'2", '1 2', '1/2') {
+        Build 1 'The version cannot contain a single quote, space or slash.' $invalid
+    }
+    Test-UpstreamDownloads
     Build 0 $installLine
     # Repeat with optional README present and confirm exactly what is published.
     [IO.File]::WriteAllText((Join-Path $repo 'README.md'), 'public readme')
@@ -115,13 +178,26 @@ try {
     Assert-Names (Get-ChildItem -LiteralPath $dist -Name) ($assets + 'SHA256SUMS.txt')
     $sums = foreach ($name in $assets) { (Digest (Join-Path $dist $name)).ToLowerInvariant() + "  $name" }
     Assert-Names ([IO.File]::ReadAllLines((Join-Path $dist 'SHA256SUMS.txt'))) $sums
-    foreach ($name in $arm, $x64) { Assert ((Digest (Join-Path $dist $name)) -eq $testHash) "Bad mirror $name." }
+    foreach ($name in @($arm, $x64) + $linuxAssets) { Assert ((Digest (Join-Path $dist $name)) -eq $testHash) "Bad mirror $name." }
     $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $dist $bundle))
     try {
-        $entries = $zip.Entries | Where-Object Name | ForEach-Object { $_.FullName.Replace('\', '/') }
-        Assert-Names $entries @('app/buddy.cmd', 'app/profile/config.txt', 'app/LICENSE', 'app/THIRD-PARTY-NOTICES.md',
+        $entries = $zip.Entries | Where-Object Name | ForEach-Object { $_.FullName }
+        Assert-Names $entries @('app/buddy.cmd', 'app/buddy.sh', 'app/profile/config.txt', 'app/LICENSE', 'app/THIRD-PARTY-NOTICES.md',
             'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md')
     } finally { $zip.Dispose() }
+    $linuxInstaller = Read-ShellScript (Join-Path $dist 'install.sh')
+    $expectedInstaller = (Read-ShellScript (Join-Path $repo 'install.template.sh')).Replace(
+        '__BUDDY_ZIP_SHA256__', (Digest (Join-Path $dist $bundle)).ToLowerInvariant()).Replace('__BUDDY_VERSION__', '1.0.0')
+    Assert ($linuxInstaller -ceq $expectedInstaller -and $linuxInstaller.Contains("version='1.0.0'") -and
+        $linuxInstaller.Contains((Digest (Join-Path $dist $bundle)).ToLowerInvariant())) 'Linux installer substitution failed.'
+    $steps = ($linuxInstaller -split "`n").Trim()
+    $fetches = $steps -clike 'fetch_checked *'
+    $download = [array]::IndexOf($steps, "echo 'Downloading buddy (about 210 MB). This can take a minute or two.'")
+    $unpack = [array]::IndexOf($steps, "echo 'Unpacking buddy.'")
+    $firstTar = [array]::IndexOf($steps, ($steps -clike 'tar -xzf *')[0])
+    Assert ($download -ge 0 -and $download -lt [array]::IndexOf($steps, $fetches[0])) 'Expected the download message before the first fetch.'
+    Assert ($unpack -gt [array]::IndexOf($steps, $fetches[-1]) -and $unpack -lt $firstTar) 'Expected the unpack message after downloads and before extraction.'
+    Assert ($linuxInstaller.Contains('-Command "\$ProgressPreference = ''SilentlyContinue''; Expand-Archive ')) 'Expected progress suppression inside the Expand-Archive command.'
     $scriptText = [IO.File]::ReadAllText((Join-Path $dist 'install.ps1'))
     Assert ($scriptText -notmatch '__BUDDY_(VERSION|ZIP_SHA256)__' -and
         $scriptText.Contains((Digest (Join-Path $dist $bundle)).ToLowerInvariant())) 'Installer substitution failed.'

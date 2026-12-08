@@ -12,16 +12,25 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = if ($env:BUDDY_HOME) { $env:BUDDY_HOME } else { Join-Path $env:LOCALAPPDATA 'buddy' }
+$ProgressPreference = 'SilentlyContinue'
+$serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+$root = if ($env:BUDDY_HOME) {
+    $env:BUDDY_HOME
+} elseif ($serverSetup) {
+    $dataDir = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { [IO.Path]::Combine($env:HOME, '.local', 'share') }
+    Join-Path $dataDir 'buddy'
+} else {
+    Join-Path $env:LOCALAPPDATA 'buddy'
+}
 $homeDir = Join-Path ([IO.Path]::GetFullPath($root)) 'home'
-$configDir = Join-Path $homeDir 'config\opencode'
+$configDir = [IO.Path]::Combine($homeDir, 'config', 'opencode')
 $settingsFile = Join-Path $homeDir 'buddy-settings.json'
 $installedKey = Join-Path $configDir 'key.txt'
 $profileDir = Join-Path $PSScriptRoot 'profile'
 $levels = @('chat', 'ask', 'full')
 $utf8 = New-Object Text.UTF8Encoding($false)
 $invalidSearchKey = "That doesn't look like a Keenable key (they start with keen_). Try again or press Enter to skip."
-. (Join-Path $PSScriptRoot 'phone-lib.ps1')
+if (-not $serverSetup) { . (Join-Path $PSScriptRoot 'phone-lib.ps1') }
 
 function Read-Choice([string]$Prompt, [int]$Count, [int]$Default = 0) {
     if ($Default) { $Prompt += " [$Default]" }
@@ -232,7 +241,32 @@ function Get-ProviderModels($Preset) {
     return $models
 }
 
-function Save-File([string]$Path, [byte[]]$Bytes) {
+function Get-LevelText([string]$Path) {
+    $text = [IO.File]::ReadAllText($Path)
+    if ($serverSetup) {
+        return $text.Replace('this PC', 'this server').Replace('your Windows account', 'your account on this server').Replace('this Windows account', 'this account')
+    }
+    return $text
+}
+
+function Save-File([string]$Path, [byte[]]$Bytes, [switch]$Private) {
+    if ($Private -and $IsLinux) {
+        $mode = [IO.UnixFileMode]'UserRead, UserWrite'
+        $options = [IO.FileStreamOptions]@{Mode = 'CreateNew'; Access = 'Write'; UnixCreateMode = $mode}
+        $tempPath = Join-Path ([IO.Path]::GetDirectoryName($Path)) ([IO.Path]::GetRandomFileName())
+        $stream = [IO.File]::Open($tempPath, $options)
+        try {
+            # Create privately and set the exact mode even with a restrictive umask.
+            [IO.File]::SetUnixFileMode($stream.SafeFileHandle, $mode)
+            $stream.Write($Bytes, 0, $Bytes.Length)
+            $stream.Flush()
+            [IO.File]::Move($tempPath, $Path, $true)
+        } finally {
+            $stream.Dispose()
+            [IO.File]::Delete($tempPath)
+        }
+        return
+    }
     $tempPath = "$Path.tmp"
     [IO.File]::WriteAllBytes($tempPath, $Bytes)
     if ([IO.File]::Exists($Path)) {
@@ -258,7 +292,14 @@ function Invoke-PhoneSetup {
         }
     } else {
         Write-Host 'Use buddy from your phone too? With the free Termius app you can talk to buddy from your phone on your home Wi-Fi. It works only while this PC is on and awake, and only on the same Wi-Fi. For any time, anywhere, buddy needs a machine that stays on. Windows will ask for permission once.'
-        if ((Read-Choice '1 no, 2 yes' 2 1) -eq 1) { return }
+        $choice = Read-Choice '1 no, 2 yes, on my home Wi-Fi, 3 any time, anywhere (an always-on server)' 3 1
+        if ($choice -eq 1) { return }
+        if ($choice -eq 3) {
+            Write-Host 'Rent any small always-on Linux server (Ubuntu or Debian). Sign in to it and paste this line:'
+            Write-Host '  curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | bash'
+            Write-Host 'It asks the same questions as here. Then in Termius, add the server (its address, your user name and key) and tap it to open buddy.'
+            return
+        }
         if ((Read-Choice 'Is this PC on your home Wi-Fi right now? 1 yes, 2 no' 2) -eq 2) {
             Write-Host 'Phone access only works on your home Wi-Fi. Run setup again from home.'
             return
@@ -302,7 +343,7 @@ function Invoke-PhoneSetup {
 
 try {
     if ($PhoneOnly) {
-        Invoke-PhoneSetup
+        if (-not $serverSetup) { Invoke-PhoneSetup }
         Write-Host 'All set.'
         exit 0
     }
@@ -430,7 +471,7 @@ try {
     }
 
     if (-not $NonInteractive) {
-        Write-Host ([IO.File]::ReadAllText((Join-Path $profileDir 'levels.txt')).TrimEnd([char[]]"`r`n"))
+        Write-Host ((Get-LevelText (Join-Path $profileDir 'levels.txt')).TrimEnd([char[]]"`r`n"))
         $default = [array]::IndexOf($levels, [string]$saved.level) + 1
         if (-not $default) { $default = 2 }
         $Level = $levels[(Read-Choice 'Freedom level' 3 $default) - 1]
@@ -447,7 +488,7 @@ try {
     } elseif (-not $failure) {
         Read-KeenableKey
     }
-    $levelFile = Join-Path $profileDir "levels\$Level"
+    $levelFile = [IO.Path]::Combine($profileDir, 'levels', $Level)
     if ($toolsEnabled) {
         $rules = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$levelFile.json"))
     } else {
@@ -472,21 +513,26 @@ try {
     }
     $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled}
     $null = [IO.Directory]::CreateDirectory($configDir)
-    Save-File (Join-Path $configDir 'level.md') ([IO.File]::ReadAllBytes("$levelFile.md"))
+    if ($serverSetup) {
+        $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
+    } else {
+        $levelBytes = [IO.File]::ReadAllBytes("$levelFile.md")
+    }
+    Save-File (Join-Path $configDir 'level.md') $levelBytes
     $agents = Join-Path $configDir 'AGENTS.md'
     if (-not [IO.File]::Exists($agents)) {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))
     }
-    Save-File $installedKey ($utf8.GetBytes($apiKey))
+    Save-File $installedKey ($utf8.GetBytes($apiKey)) -Private
     Save-File $settingsFile ($utf8.GetBytes((ConvertTo-Json $settings)))
     $searchKeyPath = Join-Path $configDir 'keenable-key.txt'
     if ($searchKey -ceq 'clear') {
         [IO.File]::Delete($searchKeyPath)
     } elseif ($searchKey) {
-        Save-File $searchKeyPath ($utf8.GetBytes($searchKey))
+        Save-File $searchKeyPath ($utf8.GetBytes($searchKey)) -Private
     }
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
-    Invoke-PhoneSetup
+    if (-not $serverSetup) { Invoke-PhoneSetup }
     if ($config.providers.buddy.models.get_Count() -gt 1) {
         Write-Host "If buddy says it's busy, type /models in buddy to switch to another model."
     }
