@@ -294,7 +294,10 @@ function Invoke-PhoneSetup {
     } else {
         @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $phoneScript, '-Root', $root)
     }
-    try { & $shell @arguments } catch { Write-Host "Phone buddy couldn't get a pairing link right now. Open Phone buddy on your desktop to try again." }
+    try { & $shell @arguments } catch {
+        if ($serverSetup) { Write-Host "Phone buddy couldn't get a pairing link right now. Run buddy --phone on this server to try again." }
+        else { Write-Host "Phone buddy couldn't get a pairing link right now. Open Phone buddy on your desktop to try again." }
+    }
 }
 
 try {

@@ -165,7 +165,11 @@ if ($redirected) {
     $code = $LASTEXITCODE
 }
 if ($code -ne 0) {
-    Write-Host "Phone buddy couldn't get a pairing link right now. Check your internet connection, keep this PC on and awake, then try again from the Phone buddy icon on your desktop."
+    if ($serverSetup) {
+        Write-Host "Phone buddy couldn't get a pairing link right now. Check your internet connection, keep this server on and online, then run buddy --phone again."
+    } else {
+        Write-Host "Phone buddy couldn't get a pairing link right now. Check your internet connection, keep this PC on and awake, then try again from the Phone buddy icon on your desktop."
+    }
     exit 1
 }
 if (-not [IO.Directory]::Exists($homeDir)) { $null = [IO.Directory]::CreateDirectory($homeDir) }

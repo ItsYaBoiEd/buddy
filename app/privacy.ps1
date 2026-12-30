@@ -273,7 +273,7 @@ switch ($actionName) {
         if (-not $phone.On) { Write-Host 'Phone buddy: off. Run buddy --phone to get a new phone link.' }
         elseif ($phone.Listening) { Write-Host "Phone buddy: on and answering (port $($phone.Port)). Keep this PC on, awake and online while you use your phone." }
         else { Write-Host 'Phone buddy: on, but the background service is not answering. Keep this PC on and awake, or run buddy --phone start. Double-click the Phone buddy icon on your desktop for a fresh link.' }
-        $keyState = if ($env:BUDDY_API_KEY) { 'saved' } else { 'not set' }
+        $keyState = if ($env:BUDDY_API_KEY -or [IO.File]::Exists((Join-Path $configDir 'key.txt'))) { 'saved' } else { 'not set' }
         Write-Host "AI key: $keyState."
         Write-Host 'Next: buddy --models switches provider/model, buddy --setup changes your key or plan, buddy --examples shows starter prompts, buddy --doctor checks everything.'
     }
