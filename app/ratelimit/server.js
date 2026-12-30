@@ -1,8 +1,78 @@
-const friendly = "You're out of free requests for now. Wait a bit and try again, or add another provider or paid key with buddy --setup."
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+
+const friendly = "You're out of free requests for now. Wait a bit and try again, or on your PC run buddy --models to switch to another free model, or buddy --setup to add another provider or paid key."
+const serverError = ["server_error", "service_error", "The AI service had a problem on its side. Wait a minute and try again. If it keeps happening, on your PC run buddy --models to switch provider, or buddy --status."]
 
 function isRateLimit(status, message) {
   return status === 429 || /rate.?limit|too many requests|quota|insufficient.?quota/i.test(message || "")
 }
+
+function usageFile() {
+  try {
+    const base = process.env.XDG_STATE_HOME || (process.env.HOME ? join(process.env.HOME, ".local", "state") : "")
+    if (!base) return ""
+    return join(base, "opencode", "buddy-usage.json")
+  } catch {
+    return ""
+  }
+}
+
+function recordUsage(patch) {
+  const file = usageFile()
+  if (!file) return
+  try {
+    let previous = {}
+    try { previous = JSON.parse(readFileSync(file, "utf8")) } catch {}
+    const next = { ...previous, ...patch, updated: Date.now() }
+    for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key]
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(next), "utf8")
+  } catch {}
+}
+
+function headerNumber(headers, names) {
+  if (!headers || typeof headers.get !== "function") return undefined
+  for (const name of names) {
+    const raw = headers.get(name)
+    if (raw === null || raw === undefined || raw === "") continue
+    const value = Number(raw)
+    if (Number.isFinite(value)) return value
+  }
+  return undefined
+}
+
+function headerText(headers, names) {
+  if (!headers || typeof headers.get !== "function") return undefined
+  for (const name of names) {
+    const raw = headers.get(name)
+    if (raw !== null && raw !== undefined && raw !== "") return String(raw)
+  }
+  return undefined
+}
+
+function requestHost(event) {
+  try { return new URL(event.request?.url ?? "").host || undefined } catch { return undefined }
+}
+
+function replaceBody(event, status, type, code, message) {
+  const headers = new Headers(event.response.headers)
+  headers.set("content-type", "application/json")
+  headers.delete("content-length")
+  headers.delete("content-encoding")
+  const body = JSON.stringify({ error: { message, type, code } })
+  event.response = new Response(body, { status, headers })
+}
+
+const translations = new Map([
+  [401, ["authentication_error", "invalid_api_key", "Your AI key was rejected. On your PC run buddy --setup to check or replace the key."]],
+  [403, ["permission_error", "invalid_api_key", "The AI service refused this key. On your PC run buddy --setup to check or replace the key."]],
+  [402, ["insufficient_credits", "payment_required", "This AI service needs credit or payment to continue. On your PC run buddy --setup to switch to a free provider or add another key."]],
+  [500, serverError],
+  [502, serverError],
+  [503, serverError],
+  [504, serverError],
+])
 
 export default {
   id: "buddy-ratelimit",
@@ -10,36 +80,77 @@ export default {
     const warned = new Set()
     await ctx.session.hook("http.response", async (event) => {
       try {
-        const status = event.response?.status
-        if (status >= 200 && status < 300 && event.sessionID) {
-          const rawRemaining = event.response.headers.get("x-ratelimit-remaining-requests") ?? event.response.headers.get("x-ratelimit-remaining")
-          const remaining = rawRemaining == null ? NaN : Number(rawRemaining)
-          if (Number.isFinite(remaining) && remaining <= 5 && !warned.has(event.sessionID)) {
+        const response = event?.response
+        const status = response?.status
+        if (!response || typeof status !== "number") return
+        const headers = response.headers
+        if (status >= 200 && status < 300) {
+          const remaining = headerNumber(headers, ["x-ratelimit-remaining-requests", "x-ratelimit-remaining"])
+          const limit = headerNumber(headers, ["x-ratelimit-limit-requests", "x-ratelimit-limit"])
+          const remainingTokens = headerNumber(headers, ["x-ratelimit-remaining-tokens"])
+          const limitTokens = headerNumber(headers, ["x-ratelimit-limit-tokens"])
+          const resetRequests = headerText(headers, ["x-ratelimit-reset-requests", "x-ratelimit-reset"])
+          if ([remaining, limit, remainingTokens, limitTokens, resetRequests].some((value) => value !== undefined)) {
+            recordUsage({ host: requestHost(event), remainingRequests: remaining, limitRequests: limit, remainingTokens, limitTokens, resetRequests, status })
+          }
+          if (event.sessionID && Number.isFinite(remaining) && remaining <= 5 && !warned.has(event.sessionID)) {
             warned.add(event.sessionID)
             try {
               await ctx.session.synthetic({
                 sessionID: event.sessionID,
-                text: "Heads up: you're close to the free limit. Type /models to switch to another free model, or run buddy --setup to add another key.",
+                text: `Heads up: you're close to the free limit (about ${Math.floor(remaining)} requests left on this model). Type /models in buddy to switch models, or on your PC run buddy --models or buddy --status.`,
               })
             } catch {}
           }
           return
         }
-        if (status !== 429) return
-        const headers = new Headers(event.response.headers)
-        headers.set("content-type", "application/json")
-        headers.delete("content-length")
-        headers.delete("content-encoding")
-        const body = JSON.stringify({
-          error: { message: friendly, type: "rate_limit_error", code: "rate_limit_exceeded" },
-        })
-        event.response = new Response(body, { status: 429, headers })
+        if (status === 429) {
+          recordUsage({
+            host: requestHost(event), status,
+            remainingRequests: headerNumber(headers, ["x-ratelimit-remaining-requests", "x-ratelimit-remaining"]),
+            limitRequests: headerNumber(headers, ["x-ratelimit-limit-requests", "x-ratelimit-limit"]),
+            resetRequests: headerText(headers, ["x-ratelimit-reset-requests", "x-ratelimit-reset"]),
+          })
+          replaceBody(event, 429, "rate_limit_error", "rate_limit_exceeded", friendly)
+          return
+        }
+        const known = translations.get(status)
+        if (known) {
+          replaceBody(event, status, known[0], known[1], known[2])
+          return
+        }
+        if (status === 400 || status === 404) {
+          let text = ""
+          try { text = await response.clone().text() } catch {}
+          if (status === 404 && /model|not found|no endpoints|does not exist/i.test(text)) {
+            replaceBody(event, 404, "model_not_found", "model_not_found", "That model isn't available with this provider right now. On your PC run buddy --models to switch to another free model, or buddy --setup to check your provider.")
+          } else if (status === 400 && /context.?length|maximum context|too many tokens|context_length_exceeded|prompt is too long|input is too long/i.test(text)) {
+            replaceBody(event, 400, "invalid_request_error", "context_length_exceeded", "This chat is too long for this model. Start a new chat with /new, or switch to another model with /models. On your PC, buddy --models shows other free options.")
+          }
+        }
       } catch {}
     })
     return ctx.session.hook("retry", async (event) => {
-      const status = event.error?.status
-      const message = `${event.error?.type ?? ""} ${event.error?.message ?? ""}`
-      if (isRateLimit(status, message)) event.decision = { retry: false }
+      try {
+        const status = event.error?.status
+        const message = `${event.error?.type ?? ""} ${event.error?.message ?? ""}`
+        if (isRateLimit(status, message)) { event.decision = { retry: false }; return }
+        if (status === 401 || status === 403 || status === 402) {
+          if (event.error && typeof event.error.message === "string") {
+            try {
+              event.error.message = status === 402
+                ? "This AI service needs credit or payment. Run buddy --setup on your PC to switch provider or add a key."
+                : "Your AI key was rejected. Run buddy --setup on your PC to check or replace the key."
+            } catch {}
+          }
+          event.decision = { retry: false }
+          return
+        }
+        if (event.error && typeof event.error.message === "string" && /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network|socket hang up/i.test(event.error.message)) {
+          try { event.error.message = "Couldn't reach the AI service. Check your internet connection and try again. If it keeps happening, run buddy --doctor on your PC." } catch {}
+          event.decision = { retry: false }
+        }
+      } catch {}
     })
   },
 }

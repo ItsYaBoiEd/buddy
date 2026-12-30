@@ -48,6 +48,8 @@ if ($Off -or $Action -ieq 'off') {
         if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
     }
     Write-Host 'Phone access is off.'
+    if ($serverSetup) { Write-Host 'You can turn it back on anytime with buddy --phone.' }
+    else { Write-Host 'You can turn it back on anytime with buddy --phone (or double-click the Phone buddy icon on your desktop).' }
     exit 0
 }
 
@@ -90,10 +92,20 @@ $env:PWD = $workDir
 
 if ($Start -or $Action -ieq 'start') {
     & $exe service start
-    exit $LASTEXITCODE
+    $startCode = $LASTEXITCODE
+    if ($startCode -eq 0) {
+        if ($serverSetup) {
+            Write-Host 'Phone buddy service is on. Keep this server on and online while you use buddy from your phone.'
+            Write-Host 'For a new phone link, run buddy --phone.'
+        } else {
+            Write-Host 'Phone buddy service is on. Keep this PC on, awake and online while you use buddy from your phone.'
+            Write-Host 'For a new phone link, run buddy --phone or double-click the Phone buddy icon on your desktop.'
+        }
+    }
+    exit $startCode
 }
 
-Write-Host 'Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone. Same AI and same chats will appear on your phone - no second setup needed.'
+Write-Host 'Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone. Scan this in the OpenCode app - same chats will appear there. No second setup needed.'
 # Start the service on its own first so it never inherits an installer or caller output pipe.
 $null = & $exe service start 2>$null | Out-Null
 $redirected = $false
@@ -153,12 +165,18 @@ if ($redirected) {
     $code = $LASTEXITCODE
 }
 if ($code -ne 0) {
-    Write-Host "Phone buddy couldn't get a pairing link right now. Try again from the Phone buddy icon on your desktop."
+    Write-Host "Phone buddy couldn't get a pairing link right now. Check your internet connection, keep this PC on and awake, then try again from the Phone buddy icon on your desktop."
     exit 1
 }
 if (-not [IO.Directory]::Exists($homeDir)) { $null = [IO.Directory]::CreateDirectory($homeDir) }
 [IO.File]::WriteAllText($markerFile, '{"on":true}')
 Write-Host 'Phone buddy is on. Your phone uses the same buddy and key as your PC; each link works once and expires in 5 minutes.'
-Write-Host 'For a new link, open Phone buddy on your desktop or run buddy --phone.'
+if ($serverSetup) {
+    Write-Host 'Keep this server on and online while you use buddy from your phone.'
+    Write-Host 'If your phone stops working or the link dies, run buddy --phone for a fresh link.'
+} else {
+    Write-Host 'Keep this PC on, awake and online while you use buddy from your phone.'
+    Write-Host 'If your phone stops working or the link dies, double-click the Phone buddy icon on your desktop (or run buddy --phone) for a fresh link.'
+}
 Write-Host 'To turn phone access off, run buddy --phone off.'
 exit 0

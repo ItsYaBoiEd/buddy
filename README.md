@@ -22,8 +22,8 @@ accept this. See [LICENSE](LICENSE) for the full licence text.
    irm https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.ps1 | iex
    ```
 
-3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type anything in buddy. `/models` switches models.
-4. Install the **OpenCode** app on your phone, then scan the QR code (or open the link on your phone). It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
+3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone. Beginner setup also asks what you mostly want help with (writing, learning, research, everyday tasks or coding) and prints 4–5 copy-paste starter prompts for that. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type anything in buddy. `/models` switches models.
+4. Install the **OpenCode** app on your phone, then scan the QR code (or open the link on your phone). Scan this in the OpenCode app — same chats will appear there. It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
 
 No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
 
@@ -36,15 +36,26 @@ Your PC has to be on, awake and online while you use buddy from your phone. Your
 - **Your key is yours.** On Windows your AI key and web-search key are stored in **Windows Credential Manager** (generic credentials scoped to your Windows user and this buddy folder) and are read only when buddy starts, into the buddy process and its phone service. Older DPAPI key files migrate automatically on launch or `--setup`. On Linux they are private `chmod 600` files. Never share or sync your buddy folder or keys.
 - **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
 - **Freedom levels:** Chat and search only; Ask first (default — asks before anything outside its folder); Full freedom (can do anything your Windows account can). You can change this later with `buddy --setup`.
-- **Free tiers are limited.** Heavy use hits limits; paid use is between you and your provider. Use a free/prepaid key or set a spend limit on your provider account.
+- **Free tiers are limited.** Heavy use hits limits; paid use is between you and your provider. Use a free/prepaid key or set a spend limit on your provider account. `buddy --status` shows in plain English what is left where the provider reports it, and `buddy --models` switches to another free provider without editing any files.
+- **Saved notes are local too.** `buddy --remember "my project deadline is Friday"` keeps a short note that buddy sees in chats on both your PC and phone. Notes live in your buddy folder; remove them with `buddy --forget`.
 - **Uninstall** turns Phone buddy off first, then asks whether to keep your chats/settings or erase everything.
 
 ## What setup asks
 
-**Setup style first:** **1 Beginner (recommended)** keeps choices simple — it shows only the starter free providers
-(OpenRouter, dl.new), hides custom endpoints, the full-freedom level, phone-at-login and the optional search-key prompt,
-and asks for chat-history retention. **2 Advanced** shows every provider, Other/custom endpoints, all freedom levels,
-phone-at-login and the search-key prompt. Change it later in `buddy --settings`.
+**Setup style first:** **1 Beginner (recommended)** keeps choices simple — it asks what you mostly want help with
+(Writing, Learning, Research, Everyday tasks or Coding), shows only the starter free providers (OpenRouter, dl.new),
+hides custom endpoints, the full-freedom level, phone-at-login and the optional search-key prompt, and asks for
+chat-history retention. **2 Advanced** shows every provider, Other/custom endpoints, all freedom levels, phone-at-login
+and the search-key prompt (and a sensible everyday persona). Change the style later in `buddy --settings`.
+
+**What you mostly want help with** shapes a short `persona.md` instruction that setup adds to buddy's system prompt, and
+gives you 4–5 ready-to-paste starter messages at the end of setup (and anytime with `buddy --examples`). Buddy's default
+prompt already gives it a consistent, calm, concise personality that explains things in everyday words, cites what it
+looked up, and refuses harmful or dishonest requests plainly with a safe alternative instead of lecturing.
+
+**Explain it like I'm new:** run `buddy --simple on` at any time to add a short style instruction that makes answers
+shorter, plainer and step-by-step; `buddy --simple off` turns it off again. `buddy --remember "note"` saves a lightweight
+memory note that both your PC and phone chats see; `buddy --forget 1` or `--forget all` removes notes.
 
 **1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them.
 **New to this? Pick OpenRouter (free models) or dl.new (free DeepSeek, no card).** Both start free in under a minute:
@@ -90,12 +101,17 @@ and phone at login) or `buddy --privacy` (see what is stored and where).
 
 ## Phone buddy
 
-Phone buddy is the main way in. Setup turns it on automatically and shows a QR code and link. Same AI and same chats
-will appear on your phone — no second setup or key needed. The phone app and the desktop buddy connect to the same
-background buddy service, so they share chats and settings.
+Phone buddy is the main way in. Setup turns it on automatically and shows a QR code and link. Scan this in the OpenCode
+app — same chats will appear there — no second setup or key needed. The phone app and the desktop buddy connect to the
+same background buddy service, so they share chats and settings.
 
-- **New phone link:** double-click **Phone buddy** on your desktop, or run
-  `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --phone`.
+- **Keep your PC on, awake and online while you use buddy from your phone.** The phone talks to buddy on your PC, so if
+  the PC sleeps, shuts down or loses internet, the phone connection stops.
+- **If your phone stops working or the link dies:** double-click **Phone buddy** on your desktop (or run
+  `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --phone`) for a fresh one-time link. The link is regenerated instantly.
+- **Check the connection:** `buddy --status` and `buddy --doctor` tell you plainly whether phone access is on, whether
+  the background service is answering, and the exact next command if it is not. `buddy --tray on` (Windows) puts a
+  phone-status icon by your clock and shows a notification if the connection drops.
 - **Turn it off:** run `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --phone off`. This stops the background service and
   removes the remote pairing. Your local buddy still works when you open it again.
 - **Phone links are one-time and expire in 5 minutes.** Open a link only on your own phone.
@@ -116,12 +132,22 @@ Your first launch opens a one-time **welcome window** with four clickable starte
 explain something, search free AI tools). Pick one and it is sent to buddy for you; close the window to start with your
 own words.
 
-Type `/help` or `/start` for ideas, or `/models` to switch models at any time. If you get close to a free provider's
-limit, buddy shows a heads-up so you can switch with `/models` or add another key with `--setup` before it runs out. If
-a free tier does run out, buddy shows a plain message: wait a bit, or add another provider or paid key with `--setup`.
-The **Phone buddy** icon on your desktop gives a new phone link whenever you need one — click it anytime. Your chats
-stay in your buddy folder on this computer; the AI provider sees the messages you send, and buddy never sends them
-anywhere else. Having trouble? Ask in the DevHub Discord — a direct line to buddy's maker: https://discord.gg/3uSVKsGfNF
+Type `/help` or `/start` for ideas, or `/models` to switch models at any time. `buddy --examples` (or `--ideas`) prints
+starter prompts tailored to what you said you want help with, and `buddy --simple on` switches buddy into shorter,
+plainer, step-by-step answers.
+
+**Free-tier survival:** if you get close to a provider's limit, buddy shows a one-time heads-up so you can switch with
+`/models`, `buddy --models` or add another key with `--setup` before it runs out. `buddy --status` shows what is left
+when the provider reports it and offers to switch to the next free provider for you (it rewrites the config after you
+enter that provider's key). If a limit is hit or the key fails, the raw
+provider error is translated into a plain message: rate limit → wait a bit, run `buddy --models` to switch or
+`buddy --setup` to add a key; rejected key → run `buddy --setup`; out of credit → switch to a free provider with
+`buddy --setup`; model gone → `buddy --models`; chat too long → start a new chat with `/new` or switch with `/models`.
+
+The **Phone buddy** icon on your desktop gives a new phone link whenever you need one — click it anytime, and if your
+phone stops working, double-click it again. Your chats stay in your buddy folder on this computer; the AI provider sees
+the messages you send, and buddy never sends them anywhere else. Having trouble? Ask in the DevHub Discord — a direct
+line to buddy's maker: https://discord.gg/3uSVKsGfNF
 
 ## Everyday commands
 
@@ -134,13 +160,18 @@ server):
 | `buddy --clear-chats` | Delete chats now (asks first; add a number of days to clear older chats, or `yes` to skip the question). |
 | `buddy --export-chats` | Save sanitized JSON copies of your chats to the `exports` folder. |
 | `buddy --settings` | Change chat-history retention, phone-at-login or setup style (Beginner/Advanced). |
-| `buddy --doctor` | Quick check: runtime, setup, key, disk space, phone state, with a help link. |
-| `buddy --models` | List the provider presets with free options first, and mark the one you are using. |
+| `buddy --doctor` | Connection doctor: runtime, setup, model, key saved + checked live where possible, disk space, phone service answering, free-limit note, with exact next commands. |
+| `buddy --status` | Plain-English check of your plan, free requests left (where the provider reports it), key and phone connection; offers to switch providers when you are close to a limit. |
+| `buddy --models [n]` | Show provider personality cards (free options first) and pick one to switch provider/model without editing JSON. |
+| `buddy --examples` | Print 4–5 copy-paste starter prompts for what you mostly want help with (`--ideas` works too). |
+| `buddy --simple [on\|off]` | Toggle "Explain it like I'm new" mode: shorter answers, everyday words, step-by-step help. |
+| `buddy --remember "note"` | Save a short note buddy sees in chats on both PC and phone; with no text, list saved notes. |
+| `buddy --forget [n\|all]` | Remove one remembered note or all of them. |
 | `buddy --upgrade` | Show the easiest next step when free limits are not enough (another free provider, the cheapest paid preset, or Other). |
 | `buddy --version` | Show your buddy version and check GitHub for a newer release. |
-| `buddy --tray` | Windows: start a phone-status tray icon (click it for a new phone link). `--tray on` adds it at sign in; `--tray off` removes it. |
+| `buddy --tray` | Windows: start a phone-status tray icon (click it for a new phone link; notifies if the connection drops). `--tray on` adds it at sign in; `--tray off` removes it. |
 | `buddy --phone` | Pair a phone or get a new one-time QR/link; `--phone start` starts the service quietly; `--phone off` turns it off. |
-| `buddy --setup` | Change provider, key, freedom level or search key (your saved choices are the defaults). |
+| `buddy --setup` | Change provider, key, freedom level, search key or (in Beginner mode) what you mostly want help with (your saved choices are the defaults). |
 | `buddy --help` | Show the command list. |
 
 ## Ideas to make it your own
@@ -157,12 +188,17 @@ This repo is only the baseline. Take these and adapt them to your own setup:
 - **Updates and version:** `buddy --version` compares your copy with the latest GitHub release, and buddy prints a
   short note at launch when a newer version exists (checked once a day, then cached in your buddy folder). Run the
   install line again to update; chats and settings are kept.
-- **Shape buddy's rules:** add your own preferences, research habits and project notes to
-  `%LOCALAPPDATA%\buddy\home\config\opencode\AGENTS.md` (setup creates it once and leaves it alone). The freedom
-  levels live in `app\profile\levels\`.
-- **Change models or providers:** rerun setup, or edit `%LOCALAPPDATA%\buddy\home\config\opencode\opencode.json` to
-  add more OpenAI-compatible providers and models. Type `/models` in buddy to switch. The setup checks in `app\setup.ps1`
-  show how presets are shaped.
+- **Shape buddy's rules and personality:** add your own preferences, research habits and project notes to
+  `%LOCALAPPDATA%\buddy\home\config\opencode\AGENTS.md` (setup creates it once and leaves it alone). The starter
+  personas live in `app\profile\use-cases.json`; add your own use case, or edit `persona.md`, `style.md` and `notes.md`
+  in the same config folder. The freedom levels live in `app\profile\levels\`.
+- **Change models or providers:** run `buddy --models` and pick a personality card, or rerun setup, or edit
+  `%LOCALAPPDATA%\buddy\home\config\opencode\opencode.json` to add more OpenAI-compatible providers and models. Type
+  `/models` in buddy to switch inside a chat. The setup checks in `app\setup.ps1` show how presets are shaped.
+- **Memory that sticks:** `buddy --remember "call the bank on Monday"` writes a small `notes.md` instruction that both
+  your PC and phone chats see. Extend it with a database or file search if you want fuller memory.
+- **Free-tier coaching:** `buddy --status` reads the last rate-limit headers buddy saw and (for OpenRouter) your key's
+  spend limit. Extend `app\ratelimit\server.js` to add provider-specific quota APIs.
 - **Different web search:** replace or extend `app\search\server.js` and the provider setting in `app\search.json`.
 - **Back up or move it:** `%LOCALAPPDATA%\buddy\home` holds your settings, keys and config; `%LOCALAPPDATA%\buddy\work`
   is buddy's own folder. Copy them to keep a buddy you like. Keep the folder private: it holds your API keys.
@@ -197,6 +233,11 @@ stop that. Run `buddy --phone off` to turn phone access off. Run `buddy --uninst
   service's own terms. buddy never sees them.
 - Chat history lives in `%LOCALAPPDATA%\buddy\home` (Linux: `~/.local/share/buddy/home`) and obeys your retention
   setting. `buddy --privacy` shows it; `buddy --clear-chats` clears it; `buddy --export-chats` exports sanitized copies.
+- Saved notes (`home\notes.json`) and `notes.md`, plus `persona.md` and `style.md`, stay in your buddy folder and are
+  sent to your AI provider only as part of your system prompt in chats. Clearing chats does not delete notes; remove
+  them with `buddy --forget` (or all with `buddy --forget all`).
+- The last free-limit headers a provider sent are cached locally in `home\state\opencode\buddy-usage.json` so
+  `buddy --status` and `buddy --doctor` can show them. Nothing there leaves your computer.
 - On Windows your AI and search keys live in **Windows Credential Manager**, scoped to your Windows user and buddy
   folder, and are read only when the buddy process starts (never written to config in plain text). On Linux they are
   private files readable only by your account. Backups of the buddy folder keep chats/settings; on a different Windows

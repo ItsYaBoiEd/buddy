@@ -47,12 +47,12 @@ if (-not [IO.File]::Exists($welcomeFile) -and -not $env:BUDDY_TEST_CAPTURE -and 
                 $top += 46
             }
             $phoneNote = New-Object Windows.Forms.Label
-            $phoneNote.Text = 'Phone buddy icon on your desktop gives a new phone link anytime.'
+            $phoneNote.Text = 'Phone stops working? Double-click Phone buddy on your desktop for a fresh link.'
             $phoneNote.Left = 18; $phoneNote.Top = 258; $phoneNote.Width = 450; $phoneNote.Height = 20
             $form.Controls.Add($phoneNote)
             [void]$form.ShowDialog()
         } catch {
-            Write-Host "You're set up! This is buddy. Type anything to try me, or click Phone buddy on your desktop to use me from your phone."
+            Write-Host "You're set up! This is buddy. Type anything to try me, or click Phone buddy on your desktop to use me from your phone. If your phone stops working, double-click Phone buddy for a fresh link."
         }
         try {
             $welcomeDir = [IO.Path]::GetDirectoryName($welcomeFile)

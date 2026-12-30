@@ -10,52 +10,6 @@ $root = Get-BuddyRoot
 $serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
 $actionName = ([string]$Action).ToLowerInvariant()
 
-function Test-BuddyTcpPort([int]$Port, [int]$TimeoutMs = 400) {
-    if ($Port -le 0 -or $Port -gt 65535) { return $false }
-    $client = $null
-    try {
-        $client = New-Object Net.Sockets.TcpClient
-        $task = $client.ConnectAsync('127.0.0.1', $Port)
-        if (-not $task.Wait($TimeoutMs)) { return $false }
-        return $client.Connected
-    } catch {
-        return $false
-    } finally {
-        if ($client) { try { $client.Close() } catch {} }
-    }
-}
-
-function Get-BuddyPhoneStatus([string]$Root) {
-    $homeDir = [IO.Path]::Combine($Root, 'home')
-    $offline = 'Phone offline - click for new link'
-    $online = 'Phone buddy is on - click for a new link'
-    if (-not [IO.File]::Exists([IO.Path]::Combine($homeDir, 'phone.json'))) {
-        return @{ On = $false; Listening = $false; Port = 0; Text = $offline }
-    }
-    $port = 0
-    $candidates = @(
-        [IO.Path]::Combine($homeDir, 'state', 'opencode', 'service.json'),
-        [IO.Path]::Combine($homeDir, 'config', 'opencode', 'service.json')
-    )
-    foreach ($file in $candidates) {
-        if (-not [IO.File]::Exists($file)) { continue }
-        try {
-            $json = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))
-            if ($json.PSObject.Properties['url'] -and [string]$json.url) {
-                $uri = $null
-                if ([Uri]::TryCreate([string]$json.url, [UriKind]::Absolute, [ref]$uri) -and $uri.Port -gt 0) { $port = $uri.Port; break }
-            }
-            if ($json.PSObject.Properties['port'] -and [int]$json.port -gt 0) { $port = [int]$json.port; break }
-        } catch {}
-    }
-    # opencode's default background service port when nothing is saved yet.
-    if ($port -le 0) { $port = 49374 }
-    if (Test-BuddyTcpPort $port) {
-        return @{ On = $true; Listening = $true; Port = $port; Text = $online }
-    }
-    return @{ On = $true; Listening = $false; Port = $port; Text = $offline }
-}
-
 function Stop-BuddyTrayProcesses([string]$Root) {
     $needle = [IO.Path]::Combine($Root, 'app', 'tray.ps1')
     try {
@@ -116,6 +70,7 @@ function Start-BuddyWindow([string]$Arguments) {
 }
 
 $script:Status = Get-BuddyPhoneStatus $root
+$script:WasListening = [bool]$script:Status.Listening
 
 $script:Notify = New-Object Windows.Forms.NotifyIcon
 $script:Notify.Icon = [Windows.Forms.SystemIcons]::Application
@@ -125,6 +80,12 @@ function Update-BuddyTray {
     $script:Status = Get-BuddyPhoneStatus $root
     $text = if ($script:Status.Listening) { 'Phone buddy: on (click for a new link)' } else { 'Phone offline - click for new link' }
     try { $script:Notify.Text = $text } catch {}
+    if ($script:WasListening -and -not $script:Status.Listening) {
+        try {
+            $script:Notify.ShowBalloonTip(5000, 'Phone buddy', 'Phone connection dropped. Keep this PC on and awake, then click here for a new link.', [Windows.Forms.ToolTipIcon]::Warning)
+        } catch {}
+    }
+    $script:WasListening = [bool]$script:Status.Listening
 }
 
 Update-BuddyTray

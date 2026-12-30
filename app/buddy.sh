@@ -84,7 +84,7 @@ case ${1:-} in
             exit 1
         fi
         exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/phone.ps1" "${@:2}" ;;
-    --privacy|--clear-chats|--export-chats|--settings|--doctor|--models|--upgrade|--version)
+    --privacy|--clear-chats|--export-chats|--settings|--doctor|--status|--models|--examples|--ideas|--simple|--remember|--forget|--upgrade|--version)
         if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/privacy.ps1 || ! -f $root/runtime/opencode ]]; then
             echo "buddy isn't installed properly: run the install line again." >&2
             exit 1
@@ -96,7 +96,12 @@ case ${1:-} in
             clear-chats) mapped=clear ;;
             export-chats) mapped=export ;;
             settings) mapped=settings ;;
+            status) mapped=status ;;
             models) mapped=models ;;
+            examples|ideas) mapped=examples ;;
+            simple) mapped=simple ;;
+            remember) mapped=remember ;;
+            forget) mapped=forget ;;
             upgrade) mapped=upgrade ;;
             version) mapped=version ;;
         esac
@@ -116,8 +121,13 @@ case ${1:-} in
         echo '  buddy --export-chats   export sanitized chat copies'
         echo '  buddy --settings       change chat history and phone-at-login'
         echo '  buddy --setup          change provider, key, freedom or search key'
-        echo '  buddy --doctor         check buddy is healthy'
-        echo '  buddy --models         list models with free options first'
+        echo '  buddy --doctor         check buddy is healthy and reachable'
+        echo '  buddy --status         plain-English check of limits, key and phone connection'
+        echo '  buddy --models [n]     show personality cards and switch provider/model'
+        echo '  buddy --examples       starter prompts for what you want help with'
+        echo '  buddy --simple [on|off] shorter, everyday, step-by-step answers'
+        echo '  buddy --remember "note" save a note buddy keeps in mind on PC and phone'
+        echo '  buddy --forget [n|all] remove a saved note'
         echo '  buddy --upgrade        show the easiest next paid/free option'
         echo '  buddy --version        show version and check for updates'
         echo '  buddy --help           show this list'

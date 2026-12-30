@@ -5,6 +5,8 @@ param(
     [string]$KeyFile,
     [ValidateSet('chat', 'ask', 'full')][string]$Level,
     [string]$Provider,
+    [string]$SwitchPreset,
+    [switch]$SwitchOnly,
     [switch]$NonInteractive,
     [Parameter(ParameterSetName = 'SetSearchKey')][string]$KeenableKeyFile,
     [Parameter(ParameterSetName = 'ClearSearchKey')][switch]$ClearKeenableKey
@@ -300,6 +302,10 @@ try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
     $saved = $null
+    $previous = $null
+    if ([IO.File]::Exists($settingsFile)) {
+        try { $previous = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($settingsFile)) } catch {}
+    }
     $apiKey = ''
     $providerFile = Join-Path $profileDir 'providers.json'
     try {
@@ -308,7 +314,21 @@ try {
         if (-not $NonInteractive) { throw }
         $providers = @()
     }
-    if ($NonInteractive) {
+    if ($SwitchOnly) {
+        if (-not $SwitchPreset) { throw 'Switch mode needs a provider preset.' }
+        if (-not $previous) { throw 'Set up buddy first: run buddy --setup.' }
+        $saved = $previous
+        $preset = $null
+        foreach ($candidate in $providers) { if ([string]$candidate.name -ieq $SwitchPreset) { $preset = $candidate; break } }
+        if (-not $preset) { throw "That provider preset isn't available: $SwitchPreset" }
+        $Provider = $preset.name
+        $BaseUrl = $preset.baseURL
+        $Model = $preset.model
+        Write-Host $preset.keyPage
+        Write-Host $preset.note
+        $Level = if ($saved.PSObject.Properties['level'] -and $saved.level) { [string]$saved.level } else { 'ask' }
+        $next = 'keyAndModel'
+    } elseif ($NonInteractive) {
         if (-not ($BaseUrl -and $Model -and $KeyFile -and $Level)) {
             throw 'Non-interactive setup requires -BaseUrl, -Model, -KeyFile and -Level.'
         }
@@ -337,12 +357,36 @@ try {
     $beginnerMode = $false
     if ($saved -and $saved.PSObject.Properties['beginnerMode']) {
         $beginnerMode = [bool]$saved.beginnerMode
-    } elseif (-not $NonInteractive -and $hasStarterPresets) {
+    } elseif (-not $NonInteractive -and -not $SwitchOnly -and $hasStarterPresets) {
         Write-Host 'Setup style:'
         Write-Host '1 Beginner (recommended) - simple choices, free providers first'
         Write-Host '2 Advanced - all providers, custom endpoints, every freedom level'
         $beginnerMode = (Read-Choice 'Setup style' 2 1) -eq 1
     }
+
+    $useCase = ''
+    $simpleMode = $false
+    if ($previous) {
+        if ($previous.PSObject.Properties['useCase'] -and $previous.useCase) { $useCase = [string]$previous.useCase }
+        if ($previous.PSObject.Properties['simpleMode']) { $simpleMode = [bool]$previous.simpleMode }
+    }
+    if ($saved) {
+        if ($saved.PSObject.Properties['useCase'] -and $saved.useCase) { $useCase = [string]$saved.useCase }
+        if ($saved.PSObject.Properties['simpleMode']) { $simpleMode = [bool]$saved.simpleMode }
+    }
+    if ($beginnerMode -and -not $NonInteractive -and -not $SwitchOnly) {
+        $cases = @(Get-BuddyUseCases $PSScriptRoot)
+        Write-Host 'What do you mostly want help with?'
+        for ($i = 0; $i -lt $cases.Count; $i++) { Write-Host "$($i + 1) $($cases[$i].name)" }
+        $defaultCase = 1
+        if ($useCase) {
+            for ($i = 0; $i -lt $cases.Count; $i++) { if ([string]$cases[$i].id -ieq $useCase) { $defaultCase = $i + 1 } }
+        } else {
+            for ($i = 0; $i -lt $cases.Count; $i++) { if ([string]$cases[$i].id -ieq 'everyday') { $defaultCase = $i + 1 } }
+        }
+        $useCase = [string]$cases[(Read-Choice 'What do you mostly want help with?' $cases.Count $defaultCase) - 1].id
+    }
+    if (-not $useCase) { $useCase = 'everyday' }
 
     $toolsEnabled = $true
     $skipped = $false
@@ -489,7 +533,7 @@ try {
 
     $retention = if ($saved -and $saved.PSObject.Properties['retention'] -and $saved.retention) { [string]$saved.retention } else { 'keep' }
     $phoneAutostart = [bool]($saved -and $saved.PSObject.Properties['phoneAutostart'] -and $saved.phoneAutostart)
-    if (-not $NonInteractive) {
+    if (-not $NonInteractive -and -not $SwitchOnly) {
         $availableLevels = if ($beginnerMode) { @('chat', 'ask') } else { $levels }
         if ($beginnerMode) {
             Write-Host '1  Chat and search'
@@ -518,6 +562,7 @@ try {
             $phoneAutostart = (Read-Choice 'Phone buddy at login' 2 $currentStart) -eq 2
         }
     }
+    if (-not $Level) { $Level = if ($saved -and $saved.PSObject.Properties['level'] -and $saved.level) { [string]$saved.level } else { 'ask' } }
     $Level = $Level.ToLowerInvariant()
     if ($skipped) {
         $matchedPreset = $starterPreset
@@ -531,7 +576,7 @@ try {
             if (-not $value.StartsWith('keen_', [StringComparison]::Ordinal)) { throw $invalidSearchKey }
             $value
         }
-    } elseif (-not $failure -and -not $beginnerMode) {
+    } elseif (-not $SwitchOnly -and -not $failure -and -not $beginnerMode) {
         Read-KeenableKey
     }
     $levelFile = [IO.Path]::Combine($profileDir, 'levels', $Level)
@@ -551,6 +596,9 @@ try {
         Get-ProviderModels $matchedPreset
     }
     $apiKeyRef = if ($usesDpapi) { '{env:BUDDY_API_KEY}' } else { '{file:key.txt}' }
+    $instructionFiles = @('level.md', 'persona.md')
+    if ([IO.File]::Exists((Join-Path $configDir 'style.md'))) { $instructionFiles += 'style.md' }
+    if ([IO.File]::Exists((Join-Path $configDir 'notes.md'))) { $instructionFiles += 'notes.md' }
     $config = [ordered]@{
         model = 'buddy/chat'
         providers = @{buddy = @{
@@ -559,7 +607,7 @@ try {
             models = $modelMap
         }}
         permissions = @($rules)
-        instructions = @('level.md')
+        instructions = @($instructionFiles)
         update = 'disable'
     }
     if ($null -ne $matchedPreset.body) {
@@ -568,7 +616,7 @@ try {
     if ($null -ne $matchedPreset.toolOutputBytes) {
         $config.tool_output = @{max_bytes = $matchedPreset.toolOutputBytes}
     }
-    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode}
+    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode}
     $null = [IO.Directory]::CreateDirectory($configDir)
     if ($serverSetup) {
         $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
@@ -576,6 +624,7 @@ try {
         $levelBytes = [IO.File]::ReadAllBytes("$levelFile.md")
     }
     Save-File (Join-Path $configDir 'level.md') $levelBytes
+    Save-File (Join-Path $configDir 'persona.md') ($utf8.GetBytes((Get-BuddyPersonaText $PSScriptRoot $useCase)))
     $agents = Join-Path $configDir 'AGENTS.md'
     if (-not [IO.File]::Exists($agents)) {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))
@@ -621,14 +670,27 @@ Without using any tools, welcome the user to buddy in one friendly sentence, the
     Save-File (Join-Path $commandsDir 'start.md') ($utf8.GetBytes($startText))
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
     Set-BuddyPhoneAutostart $root $phoneAutostart
-    Invoke-PhoneSetup
+    if (-not $SwitchOnly) { Invoke-PhoneSetup }
     if (-not $NonInteractive) {
-        if ($skipped) { Write-Host 'No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.' }
-        Write-Host 'What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".'
-        Write-Host 'Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.'
-        Write-Host 'Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.'
-        Write-Host 'Change any of this later with buddy --settings (history, phone at login), buddy --privacy or buddy --setup (key, freedom).'
-        Write-Host 'Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF'
+        if ($SwitchOnly) {
+            Write-Host "Switched to $Provider - model $Model."
+        } else {
+            if ($skipped) { Write-Host 'No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.' }
+            Write-Host 'What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".'
+            Write-Host 'Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.'
+            if ($serverSetup) {
+                Write-Host 'If your phone stops working, run buddy --phone on this server for a fresh link. Keep this server on and online while you use your phone.'
+            } else {
+                Write-Host 'If your phone stops working, just double-click the Phone buddy icon on your desktop for a fresh link. Keep this PC on, awake and online while you use your phone.'
+            }
+            $caseInfo = Get-BuddyUseCase $PSScriptRoot $useCase
+            Write-Host "Starter prompts for $($caseInfo.name) - copy one into buddy:"
+            foreach ($example in $caseInfo.examples) { Write-Host "  - $example" }
+            Write-Host 'Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.'
+            Write-Host 'More starter prompts anytime: buddy --examples. Check limits or connection: buddy --status or buddy --doctor.'
+            Write-Host 'Change any of this later with buddy --settings (history, phone at login), buddy --privacy or buddy --setup (key, freedom).'
+            Write-Host 'Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF'
+        }
     }
     if ($config.providers.buddy.models.get_Count() -gt 1) {
         Write-Host "If buddy says it's busy, type /models in buddy to switch to another model."

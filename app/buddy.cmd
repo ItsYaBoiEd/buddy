@@ -33,7 +33,13 @@ if /i "%~1"=="--clear-chats" goto clearchats
 if /i "%~1"=="--export-chats" goto exportchats
 if /i "%~1"=="--settings" goto settings
 if /i "%~1"=="--doctor" goto doctor
+if /i "%~1"=="--status" goto status
 if /i "%~1"=="--models" goto models
+if /i "%~1"=="--examples" goto examples
+if /i "%~1"=="--ideas" goto examples
+if /i "%~1"=="--simple" goto simple
+if /i "%~1"=="--remember" goto remember
+if /i "%~1"=="--forget" goto forget
 if /i "%~1"=="--upgrade" goto upgrade
 if /i "%~1"=="--version" goto version
 if /i "%~1"=="--tray" goto tray
@@ -65,8 +71,23 @@ exit /b %errorlevel%
 :doctor
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0doctor.ps1"
 exit /b %errorlevel%
+:status
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" status
+exit /b %errorlevel%
 :models
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" models
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" models %2
+exit /b %errorlevel%
+:examples
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" examples
+exit /b %errorlevel%
+:simple
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" simple %2
+exit /b %errorlevel%
+:remember
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" remember %2
+exit /b %errorlevel%
+:forget
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" forget %2
 exit /b %errorlevel%
 :upgrade
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" upgrade
@@ -88,8 +109,13 @@ echo   buddy --clear-chats    delete chats now (add days, or yes, to skip the qu
 echo   buddy --export-chats   export sanitized chat copies
 echo   buddy --settings       change chat history and phone-at-login
 echo   buddy --setup          change provider, key, freedom or search key
-echo   buddy --doctor         check buddy is healthy
-echo   buddy --models         list models with free options first
+echo   buddy --doctor         check buddy is healthy and reachable
+echo   buddy --status         plain-English check of limits, key and phone connection
+echo   buddy --models [n]     show personality cards and switch provider/model
+echo   buddy --examples       starter prompts for what you want help with
+echo   buddy --simple [on^|off] shorter, everyday, step-by-step answers
+echo   buddy --remember "note" save a note buddy keeps in mind on PC and phone
+echo   buddy --forget [n^|all] remove a saved note
 echo   buddy --upgrade        show the easiest next paid/free option
 echo   buddy --version        show version and check for updates
 echo   buddy --tray [on^|off] phone status tray icon (Windows)
