@@ -49,9 +49,22 @@ chat-history retention. **2 Advanced** shows every provider, Other/custom endpoi
 and the search-key prompt (and a sensible everyday persona). Change the style later in `buddy --settings`.
 
 **What you mostly want help with** shapes a short `persona.md` instruction that setup adds to buddy's system prompt, and
-gives you 4–5 ready-to-paste starter messages at the end of setup (and anytime with `buddy --examples`). Buddy's default
-prompt already gives it a consistent, calm, concise personality that explains things in everyday words, cites what it
-looked up, and refuses harmful or dishonest requests plainly with a safe alternative instead of lecturing.
+gives you 4–5 ready-to-paste starter messages at the end of setup (and anytime with `buddy --examples`). Setup also
+installs slash-command personalities you can switch to inside any chat: `/writer`, `/coder`, `/research`, `/learn` and
+`/everyday` (plus `/simple` for shorter, plainer answers and `/normal` to go back). No JSON or restart needed. If you ask
+something that clearly belongs to another style (for example a Coding-style chat asked to write a novel), buddy points
+that out in one sentence and offers to switch style in this chat right now or start a fresh chat with the other style.
+On the PC, `buddy --style writer` (or `coder`, `research`, `learn`, `everyday`) changes the default for new chats.
+Buddy's default prompt already gives it a consistent, calm, concise personality that explains things in everyday words,
+cites what it looked up, and refuses harmful or dishonest requests plainly with a safe alternative instead of lecturing.
+
+**Long chats stay healthy:** buddy automatically compacts chats as they get long, so they keep working. You choose when
+with `buddy --compact` (for example `buddy --compact 80%` to compact when the chat is about 80% full, or
+`buddy --compact 12000t` to compact when fewer than 12,000 tokens of room are left; `off`, `on` and `default` work too).
+After a chat has been compacted twice, buddy automatically starts a fresh chat titled "Continued: …" with the full
+handoff notes already loaded and ready to continue, and leaves a short note in the old chat telling you to open it from
+your chat list so answer quality stays high instead of degrading through endless re-compacting. Change the trigger with
+`buddy --compact handoff 3` (or `buddy --compact handoff off`).
 
 **Explain it like I'm new:** run `buddy --simple on` at any time to add a short style instruction that makes answers
 shorter, plainer and step-by-step; `buddy --simple off` turns it off again. `buddy --remember "note"` saves a lightweight
@@ -132,9 +145,15 @@ Your first launch opens a one-time **welcome window** with four clickable starte
 explain something, search free AI tools). Pick one and it is sent to buddy for you; close the window to start with your
 own words.
 
-Type `/help` or `/start` for ideas, or `/models` to switch models at any time. `buddy --examples` (or `--ideas`) prints
-starter prompts tailored to what you said you want help with, and `buddy --simple on` switches buddy into shorter,
-plainer, step-by-step answers.
+Type `/help` or `/start` for ideas, or `/models` to switch models at any time. Switch buddy's style right inside the
+chat with `/writer`, `/coder`, `/research`, `/learn`, `/everyday`, or `/simple` for shorter, plainer answers (`/normal`
+goes back). `buddy --examples` (or `--ideas`) prints starter prompts tailored to what you said you want help with, and
+`buddy --simple on` switches buddy into shorter, plainer, step-by-step answers for good.
+
+**When a chat gets long:** buddy compacts automatically so it keeps working, and you can set exactly when with
+`buddy --compact` (for example `buddy --compact 80%` = compact at 80% full, `buddy --compact off` = never auto-compact).
+After 2 compactions in one chat, buddy starts a fresh chat titled **Continued: …** with the handoff notes already in
+it and leaves you a note in the old chat — open the new chat from your chat list and carry on with better quality.
 
 **Free-tier survival:** if you get close to a provider's limit, buddy shows a one-time heads-up so you can switch with
 `/models`, `buddy --models` or add another key with `--setup` before it runs out. `buddy --status` shows what is left
@@ -161,7 +180,9 @@ server):
 | `buddy --export-chats` | Save sanitized JSON copies of your chats to the `exports` folder. |
 | `buddy --settings` | Change chat-history retention, phone-at-login or setup style (Beginner/Advanced). |
 | `buddy --doctor` | Connection doctor: runtime, setup, model, key saved + checked live where possible, disk space, phone service answering, free-limit note, with exact next commands. |
-| `buddy --status` | Plain-English check of your plan, free requests left (where the provider reports it), key and phone connection; offers to switch providers when you are close to a limit. |
+| `buddy --status` | Plain-English check of your plan, free requests left (where the provider reports it), style, compaction, key and phone connection; offers to switch providers when you are close to a limit. |
+| `buddy --style <name>` | Change the default buddy style for new chats (`writer`, `coder`, `research`, `learn`, `everyday`). Inside a chat use `/writer`, `/coder`, `/research`, `/learn`, `/everyday`. |
+| `buddy --compact [80%\|12000t\|off\|on\|default\|handoff N]` | Set when long chats auto-compact (for example compact at 80% full), turn it off/on, or change how many compactions trigger the automatic fresh-chat handoff (default 2; `handoff off` disables). |
 | `buddy --models [n]` | Show provider personality cards (free options first) and pick one to switch provider/model without editing JSON. |
 | `buddy --examples` | Print 4–5 copy-paste starter prompts for what you mostly want help with (`--ideas` works too). |
 | `buddy --simple [on\|off]` | Toggle "Explain it like I'm new" mode: shorter answers, everyday words, step-by-step help. |
@@ -190,8 +211,13 @@ This repo is only the baseline. Take these and adapt them to your own setup:
   install line again to update; chats and settings are kept.
 - **Shape buddy's rules and personality:** add your own preferences, research habits and project notes to
   `%LOCALAPPDATA%\buddy\home\config\opencode\AGENTS.md` (setup creates it once and leaves it alone). The starter
-  personas live in `app\profile\use-cases.json`; add your own use case, or edit `persona.md`, `style.md` and `notes.md`
-  in the same config folder. The freedom levels live in `app\profile\levels\`.
+  personas live in `app\profile\use-cases.json`; add your own use case and setup will also generate a matching slash
+  command, or edit `persona.md`, `style.md` and `notes.md` in the same config folder. The freedom levels live in
+  `app\profile\levels\`.
+- **More personalities and skills:** add your own files to
+  `%LOCALAPPDATA%\buddy\home\config\opencode\commands\` (markdown with a `description` frontmatter) for extra slash
+  commands like `/email` or `/summarize`; the installed `/writer`, `/coder`, `/research`, `/learn`, `/everyday`,
+  `/simple` and `/normal` commands show the shape. `app\profile\use-cases.json` holds their persona text.
 - **Change models or providers:** run `buddy --models` and pick a personality card, or rerun setup, or edit
   `%LOCALAPPDATA%\buddy\home\config\opencode\opencode.json` to add more OpenAI-compatible providers and models. Type
   `/models` in buddy to switch inside a chat. The setup checks in `app\setup.ps1` show how presets are shaped.
@@ -238,6 +264,10 @@ stop that. Run `buddy --phone off` to turn phone access off. Run `buddy --uninst
   them with `buddy --forget` (or all with `buddy --forget all`).
 - The last free-limit headers a provider sent are cached locally in `home\state\opencode\buddy-usage.json` so
   `buddy --status` and `buddy --doctor` can show them. Nothing there leaves your computer.
+- Auto-compaction timing lives in `home\config\opencode\opencode.json` (set with `buddy --compact`); the handoff count
+  lives in `home\buddy-settings.json`. A small `home\state\opencode\buddy-compaction.json` remembers how many times each
+  chat was compacted and which continuation chat was started. Handoff notes are passed to your AI provider only as the
+  first message of the new chat and are kept in your chats like any other message.
 - On Windows your AI and search keys live in **Windows Credential Manager**, scoped to your Windows user and buddy
   folder, and are read only when the buddy process starts (never written to config in plain text). On Linux they are
   private files readable only by your account. Backups of the buddy folder keep chats/settings; on a different Windows

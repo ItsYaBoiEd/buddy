@@ -78,6 +78,7 @@ function Check-SkipSetup {
     $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
     Assert ($settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.baseURL -ceq 'https://openrouter.ai/api/v1' -and $settings.model -ceq 'openrouter/free' -and $settings.level -ceq 'ask' -and $settings.retention -ceq 'keep' -and $settings.phoneAutostart -is [bool] -and -not $settings.phoneAutostart -and $settings.beginnerMode -eq $false -and $settings.useCase -ceq 'everyday' -and $settings.simpleMode -eq $false) 'skip setup saves starter settings and privacy defaults'
     $skipConfig = Read-Json (Join-Path $configDir 'opencode.json')
+    Assert ($settings.handoffAfter -eq 2) 'setup saves the default handoff threshold'
     Assert ($skipConfig.providers.buddy.settings.apiKey -ceq '{env:BUDDY_API_KEY}') 'skip config reads the key from the launch environment'
     Assert (($skipConfig.instructions -join ',') -ceq 'level.md,persona.md') 'skip config includes the default persona instruction'
     Assert ([IO.File]::Exists((Join-Path $configDir 'persona.md')) -and ([IO.File]::ReadAllText((Join-Path $configDir 'persona.md'))).Contains('everyday tasks')) 'skip setup writes the everyday persona'
@@ -91,7 +92,7 @@ function Check-SkipSetup {
     Assert ($text.Contains('Free tiers are limited: heavy use will hit limits.')) 'free-tier reality check appears before the menu'
     Assert ($text.Contains("9 Skip for now (I don't have a key yet")) 'skip option appears in the service menu'
     Assert ($text.Contains('Chat history is saved on this computer so you can come back to it.') -and $text.Contains('Start Phone buddy automatically when you sign in to Windows?')) 'setup asks about history retention and phone at login'
-    Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('If your phone stops working, just double-click the Phone buddy icon on your desktop for a fresh link.') -and $text.Contains('Starter prompts for Everyday tasks - copy one into buddy:') -and $text.Contains('Plan a cheap weeknight dinner using what I have: <list your ingredients>') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
+    Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('If your phone stops working, just double-click the Phone buddy icon on your desktop for a fresh link.') -and $text.Contains('Starter prompts for Everyday tasks - copy one into buddy:') -and $text.Contains('Plan a cheap weeknight dinner using what I have: <list your ingredients>') -and $text.Contains('Long chats: buddy compacts automatically so they keep working.') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
     Write-Output 'PASS skip for now writes starter config without contacting a provider and prints the beginner guidance.'
 }
 
@@ -112,6 +113,11 @@ function Check-BeginnerMode {
     $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
     Assert ($settings.beginnerMode -eq $true -and $settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.level -ceq 'chat' -and $settings.retention -ceq 'keep' -and $settings.useCase -ceq 'writing') 'beginner mode saves its choices including the use case'
     Assert ([IO.File]::Exists((Join-Path $configDir 'commands\help.md')) -and [IO.File]::Exists((Join-Path $configDir 'commands\start.md'))) 'setup installs /help and /start commands'
+    foreach ($command in 'writer', 'coder', 'research', 'learn', 'everyday', 'simple', 'normal') {
+        Assert ([IO.File]::Exists((Join-Path $configDir "commands\$command.md"))) "setup installs /$command command"
+    }
+    Assert (([IO.File]::ReadAllText((Join-Path $configDir 'commands\writer.md'))).Contains("Switch this chat to buddy's Writing style now") -and ([IO.File]::ReadAllText((Join-Path $configDir 'commands\help.md'))).Contains('/writer')) 'style slash commands carry the persona prompt and /help mentions them'
+    Assert ($text.Contains("Change buddy's style anytime inside a chat: type /writer, /coder, /research, /learn, /everyday. Type /simple for shorter, plainer answers, and /normal to go back.")) 'setup guides the user about style slash commands'
     $persona = [IO.File]::ReadAllText((Join-Path $configDir 'persona.md'))
     Assert ($persona.Contains('writing') -and ($text.Contains('Starter prompts for Writing - copy one into buddy:')) -and $text.Contains('Help me write a polite email to my landlord about a broken boiler.')) 'beginner setup writes the writing persona and shows matching starter prompts'
     Write-Output 'PASS beginner mode hides advanced providers, full freedom and extra key prompts while defaulting to free starters.'
@@ -227,12 +233,12 @@ function Check-ModelSwitch {
     $settingsFile = Join-Path $env:BUDDY_HOME 'home\buddy-settings.json'
     $configDir = Join-Path $env:BUDDY_HOME 'home\config\opencode'
     $null = [IO.Directory]::CreateDirectory($configDir)
-    [IO.File]::WriteAllText((Join-Path $configDir 'opencode.json'), '{"model":"buddy/chat","instructions":["level.md"]}', $utf8)
+    [IO.File]::WriteAllText((Join-Path $configDir 'opencode.json'), '{"model":"buddy/chat","instructions":["level.md"],"compaction":{"auto":true,"buffer":"25%"}}', $utf8)
     [IO.File]::WriteAllText((Join-Path $configDir 'level.md'), 'Level fixture.', $utf8)
     [IO.File]::WriteAllText((Join-Path $configDir 'persona.md'), 'Persona fixture.', $utf8)
     [IO.File]::WriteAllText((Join-Path $configDir 'style.md'), 'Simple style fixture.', $utf8)
     [IO.File]::WriteAllText((Join-Path $configDir 'notes.md'), 'Notes fixture.', $utf8)
-    [IO.File]::WriteAllText($settingsFile, (ConvertTo-Json @{ provider = 'Local preset'; baseURL = $url; model = 'fixture-chat'; level = 'ask'; tools = $true; retention = 'keep'; phoneAutostart = $false; beginnerMode = $false; useCase = 'writing'; simpleMode = $true }), $utf8)
+    [IO.File]::WriteAllText($settingsFile, (ConvertTo-Json @{ provider = 'Local preset'; baseURL = $url; model = 'fixture-chat'; level = 'ask'; tools = $true; retention = 'keep'; phoneAutostart = $false; beginnerMode = $false; useCase = 'writing'; simpleMode = $true; handoffAfter = 3 }), $utf8)
     $answers = Join-Path $temp 'switch answers.json'
     [IO.File]::WriteAllText($answers, (ConvertTo-Json -InputObject @($key, '')), $utf8)
     $driver = Join-Path $temp 'switch-driver.ps1'
@@ -262,9 +268,10 @@ exit $LASTEXITCODE
     $text = $out -join "`n"
     Assert ($text.Contains('Second preset key page') -and $text.Contains('Key accepted: the provider replied.') -and $text.Contains('Switched to Second preset - model second-chat.') -and $text.Contains('All set.') -and -not $text.Contains('Phone buddy: open the link')) 'quick switch checks the key and switches without phone pairing'
     $settings = Read-Json $settingsFile
-    Assert ($settings.provider -ceq 'Second preset' -and $settings.baseURL -ceq "$url/second" -and $settings.model -ceq 'second-chat' -and $settings.level -ceq 'ask' -and $settings.useCase -ceq 'writing' -and $settings.simpleMode -eq $true) 'quick switch saves the new provider and keeps persona settings'
+    Assert ($settings.provider -ceq 'Second preset' -and $settings.baseURL -ceq "$url/second" -and $settings.model -ceq 'second-chat' -and $settings.level -ceq 'ask' -and $settings.useCase -ceq 'writing' -and $settings.simpleMode -eq $true -and $settings.handoffAfter -eq 3) 'quick switch saves the new provider and keeps persona and handoff settings'
     $json = Read-Json (Join-Path $configDir 'opencode.json')
     Assert (($json.instructions -join ',') -ceq 'level.md,persona.md,style.md,notes.md' -and ([IO.File]::ReadAllText((Join-Path $configDir 'persona.md'))).Contains('writing') -and [IO.File]::ReadAllText((Join-Path $configDir 'style.md')) -ceq 'Simple style fixture.') 'quick switch writes the writing persona and preserves style and notes instructions'
+    Assert ($json.compaction.auto -eq $true -and $json.compaction.buffer -ceq '25%') 'setup preserves the compaction setting'
     Assert ((Read-BuddyCredential $configDir 'provider') -ceq $key) 'quick switch stores the new provider key in Credential Manager'
     Assert ((Get-BuddyModelLabel 'https://openrouter.ai/api/v1').Contains('Fast & free (OpenRouter)')) 'OpenRouter personality label'
     Assert ((Get-BuddyModelLabel 'https://generativelanguage.googleapis.com/v1beta/openai/').Contains('Clear explainer (Gemini)')) 'Gemini personality label'
@@ -656,7 +663,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --privacy
     Assert-Exit $LASTEXITCODE 0 $out 'privacy summary'
     $privacyText = $out -join "`n"
-    Assert ($privacyText.Contains('AI key: Stored in Windows Credential Manager') -and $privacyText.Contains('Chat history: clear chats older than 7 days automatically') -and $privacyText.Contains('Phone buddy: Off') -and $privacyText.Contains('Main help with: Research') -and -not $privacyText.Contains('privacy-test-key')) 'privacy summary explains storage without printing the key'
+    Assert ($privacyText.Contains('AI key: Stored in Windows Credential Manager') -and $privacyText.Contains('Chat history: clear chats older than 7 days automatically') -and $privacyText.Contains('Phone buddy: Off') -and $privacyText.Contains('Main help with: Research') -and $privacyText.Contains('Auto-compaction: on - default') -and $privacyText.Contains('Fresh-chat handoff: after 2 compactions (default)') -and -not $privacyText.Contains('privacy-test-key')) 'privacy summary explains storage without printing the key'
 
     $out = & (Join-Path $install 'buddy.cmd') --models
     Assert-Exit $LASTEXITCODE 0 $out 'models command'
@@ -669,6 +676,22 @@ try {
     $env:BUDDY_TEST_INTERACTIVE = $null
     Assert-Exit $LASTEXITCODE 0 $out 'models picker keeps current'
     Assert (($out -join "`n").Contains('PROMPT Pick a number to switch (Enter keeps current)') -and ($out -join "`n").Contains('Keeping OpenRouter - model openrouter/free.')) '--models picker with Enter keeps the current provider'
+
+    $out = & (Join-Path $install 'buddy.cmd') --style
+    Assert-Exit $LASTEXITCODE 0 $out 'style list'
+    $styleText = $out -join "`n"
+    Assert ($styleText.Contains('* /research') -and $styleText.Contains('/writer') -and $styleText.Contains('/coder') -and $styleText.Contains('/learn') -and $styleText.Contains('/everyday') -and $styleText.Contains('/simple')) '--style lists the styles and slash commands'
+    $out = & (Join-Path $install 'buddy.cmd') --style coder
+    Assert-Exit $LASTEXITCODE 0 $out 'style coder'
+    Assert ((Read-Json $privacySettings).useCase -ceq 'coding' -and ([IO.File]::ReadAllText((Join-Path $privacyConfig 'persona.md'))).Contains('coding') -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq 'persona.md' -and ($out -join "`n").Contains('Default buddy style is now Coding.')) '--style coder updates persona.md, instructions and settings'
+    $out = & (Join-Path $install 'buddy.cmd') --style writer
+    Assert-Exit $LASTEXITCODE 0 $out 'style writer'
+    Assert ((Read-Json $privacySettings).useCase -ceq 'writing' -and ($out -join "`n").Contains('/writer')) '--style writer maps to the writing persona'
+    $out = & (Join-Path $install 'buddy.cmd') --style nonsense
+    Assert-Exit $LASTEXITCODE 1 $out 'style invalid'
+    Assert (($out -join "`n").Contains('Pick a style: writer, coder, research, learn, everyday')) '--style rejects unknown styles with the list'
+    $out = & (Join-Path $install 'buddy.cmd') --style research
+    Assert-Exit $LASTEXITCODE 0 $out 'style restore research'
 
     $out = & (Join-Path $install 'buddy.cmd') --upgrade
     Assert-Exit $LASTEXITCODE 0 $out 'upgrade command'
@@ -688,10 +711,10 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --simple on
     Assert-Exit $LASTEXITCODE 0 $out 'simple on'
     $styleFile = Join-Path $privacyConfig 'style.md'
-    Assert ([IO.File]::Exists($styleFile) -and ([IO.File]::ReadAllText($styleFile)).Contains("Explain it like I'm new") -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq 'style.md' -and (Read-Json $privacySettings).simpleMode -eq $true) '--simple on writes style.md, adds it to instructions and saves the setting'
+    Assert ([IO.File]::Exists($styleFile) -and ([IO.File]::ReadAllText($styleFile)).Contains("Explain it like I'm new") -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq 'persona.md,style.md' -and (Read-Json $privacySettings).simpleMode -eq $true) '--simple on writes style.md, adds it to instructions and saves the setting'
     $out = & (Join-Path $install 'buddy.cmd') --simple off
     Assert-Exit $LASTEXITCODE 0 $out 'simple off'
-    Assert (-not [IO.File]::Exists($styleFile) -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq '' -and (Read-Json $privacySettings).simpleMode -eq $false) '--simple off removes style.md and its instruction'
+    Assert (-not [IO.File]::Exists($styleFile) -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq 'persona.md' -and (Read-Json $privacySettings).simpleMode -eq $false) '--simple off removes style.md and its instruction'
 
     $out = & (Join-Path $install 'buddy.cmd') --remember
     Assert-Exit $LASTEXITCODE 0 $out 'remember empty'
@@ -700,7 +723,7 @@ try {
     Assert-Exit $LASTEXITCODE 0 $out 'remember add'
     Assert (($out -join "`n").Contains('Saved. buddy will remember that in chats on this PC and your phone: "my project deadline is Friday"')) '--remember saves a quoted note'
     $notesMd = Join-Path $privacyConfig 'notes.md'
-    Assert ([IO.File]::Exists($notesMd) -and ([IO.File]::ReadAllText($notesMd)).Contains('- my project deadline is Friday') -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq 'notes.md') '--remember writes notes.md and adds it to instructions'
+    Assert ([IO.File]::Exists($notesMd) -and ([IO.File]::ReadAllText($notesMd)).Contains('- my project deadline is Friday') -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq 'persona.md,notes.md') '--remember writes notes.md and adds it to instructions'
     $out = & (Join-Path $install 'buddy.cmd') --remember "call the dentist on Monday"
     Assert-Exit $LASTEXITCODE 0 $out 'remember second note'
     $out = & (Join-Path $install 'buddy.cmd') --remember
@@ -711,7 +734,7 @@ try {
     Assert (($out -join "`n").Contains('Removed note 1: my project deadline is Friday') -and ([IO.File]::ReadAllText($notesMd)).Contains('call the dentist on Monday') -and -not ([IO.File]::ReadAllText($notesMd)).Contains('my project deadline')) '--forget removes one note'
     $out = & (Join-Path $install 'buddy.cmd') --forget all
     Assert-Exit $LASTEXITCODE 0 $out 'forget all'
-    Assert (-not [IO.File]::Exists($notesMd) -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq '') '--forget all removes notes.md and its instruction'
+    Assert (-not [IO.File]::Exists($notesMd) -and ((Read-Json (Join-Path $privacyConfig 'opencode.json')).instructions -join ',') -ceq 'persona.md') '--forget all removes notes.md and its instruction'
 
     $usageFile = Join-Path $env:BUDDY_HOME 'home\state\opencode\buddy-usage.json'
     $null = [IO.Directory]::CreateDirectory((Join-Path $env:BUDDY_HOME 'home\state\opencode'))
@@ -719,7 +742,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --status
     Assert-Exit $LASTEXITCODE 0 $out 'status normal'
     $statusText = $out -join "`n"
-    Assert ($statusText.Contains('buddy status') -and $statusText.Contains('Provider: OpenRouter - model openrouter/free') -and $statusText.Contains('Free requests: about 12 left on this model out of 50') -and $statusText.Contains('Phone buddy: off') -and $statusText.Contains('Next: buddy --models')) '--status reports cached provider limits, phone state and next commands'
+    Assert ($statusText.Contains('buddy status') -and $statusText.Contains('Provider: OpenRouter - model openrouter/free') -and $statusText.Contains('Free requests: about 12 left on this model out of 50') -and $statusText.Contains('Style: Research') -and $statusText.Contains('Auto-compaction: on - default') -and $statusText.Contains('Fresh-chat handoff: after 2 compactions (default)') -and $statusText.Contains('Phone buddy: off') -and $statusText.Contains('Next: buddy --models')) '--status reports cached provider limits, style, compaction, phone state and next commands'
     [IO.File]::WriteAllText($usageFile, (ConvertTo-Json @{ updated = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); remainingRequests = 2; limitRequests = 50; status = 200 }), $utf8)
     $out = & (Join-Path $install 'buddy.cmd') --status
     Assert-Exit $LASTEXITCODE 0 $out 'status low'
@@ -736,11 +759,49 @@ try {
     Assert (($out -join "`n").Contains('Free limit: your last request hit the free limit') -and ($out -join "`n").Contains('You are close to the free limit.')) '--status reports a recent 429 limit hit'
     [IO.File]::Delete($usageFile)
 
+    $out = & (Join-Path $install 'buddy.cmd') --compact
+    Assert-Exit $LASTEXITCODE 0 $out 'compact default'
+    $compactText = $out -join "`n"
+    Assert ($compactText.Contains('Auto-compaction: on - default') -and $compactText.Contains('Fresh-chat handoff: after 2 compactions (default)') -and $compactText.Contains('buddy --compact 80%')) '--compact shows defaults and options'
+    $out = & (Join-Path $install 'buddy.cmd') --compact 80%
+    Assert-Exit $LASTEXITCODE 0 $out 'compact 80 percent'
+    $compactionCfg = (Read-Json (Join-Path $privacyConfig 'opencode.json')).compaction
+    Assert ($compactionCfg.auto -eq $true -and $compactionCfg.buffer -ceq '20%' -and ($out -join "`n").Contains('about 80% full')) '--compact 80% sets the opencode buffer to 20%'
+    $out = & (Join-Path $install 'buddy.cmd') --compact 12000t
+    Assert-Exit $LASTEXITCODE 0 $out 'compact tokens'
+    $compactionCfg = (Read-Json (Join-Path $privacyConfig 'opencode.json')).compaction
+    Assert ($compactionCfg.auto -eq $true -and $compactionCfg.buffer -eq 12000 -and ($out -join "`n").Contains('fewer than 12000 tokens of room')) '--compact 12000t sets a token buffer'
+    $out = & (Join-Path $install 'buddy.cmd') --compact off
+    Assert-Exit $LASTEXITCODE 0 $out 'compact off'
+    $compactionCfg = (Read-Json (Join-Path $privacyConfig 'opencode.json')).compaction
+    Assert ($compactionCfg.auto -eq $false -and ($out -join "`n").Contains('Auto-compaction is off')) '--compact off turns auto-compaction off'
+    $out = & (Join-Path $install 'buddy.cmd') --compact on
+    Assert-Exit $LASTEXITCODE 0 $out 'compact on'
+    $compactionCfg = (Read-Json (Join-Path $privacyConfig 'opencode.json')).compaction
+    Assert ($compactionCfg.auto -eq $true -and $compactionCfg.buffer -eq 12000) '--compact on re-enables keeping the chosen buffer'
+    $out = & (Join-Path $install 'buddy.cmd') --compact default
+    Assert-Exit $LASTEXITCODE 0 $out 'compact default reset'
+    $compactionCfg = (Read-Json (Join-Path $privacyConfig 'opencode.json')).compaction
+    Assert ($compactionCfg.auto -eq $true -and -not $compactionCfg.PSObject.Properties['buffer']) '--compact default removes the custom buffer'
+    $out = & (Join-Path $install 'buddy.cmd') --compact handoff 3
+    Assert-Exit $LASTEXITCODE 0 $out 'compact handoff 3'
+    Assert ((Read-Json $privacySettings).handoffAfter -eq 3 -and ($out -join "`n").Contains('after 3 compaction(s)')) '--compact handoff 3 saves the handoff threshold'
+    $out = & (Join-Path $install 'buddy.cmd') --compact
+    Assert (($out -join "`n").Contains('Fresh-chat handoff: after 3 compactions')) '--compact shows the saved handoff threshold'
+    $out = & (Join-Path $install 'buddy.cmd') --compact handoff off
+    Assert-Exit $LASTEXITCODE 0 $out 'compact handoff off'
+    Assert ((Read-Json $privacySettings).handoffAfter -eq 0 -and ($out -join "`n").Contains('Fresh-chat handoff is off')) '--compact handoff off disables handoff'
+    $out = & (Join-Path $install 'buddy.cmd') --compact 150%
+    Assert-Exit $LASTEXITCODE 1 $out 'compact invalid percent'
+    Assert (($out -join "`n").Contains('Pick a fill level from 10% to 95%')) '--compact rejects out-of-range percentages'
+    $out = & (Join-Path $install 'buddy.cmd') --compact handoff 2
+    Assert-Exit $LASTEXITCODE 0 $out 'compact handoff reset'
+
     $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.13.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.14.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -748,7 +809,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.13.0')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.14.0')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -821,7 +882,7 @@ try {
     $help = & (Join-Path $install 'buddy.cmd') --help
     Assert-Exit $LASTEXITCODE 0 $help 'help'
     $helpText = $help -join "`n"
-    Assert ($helpText.Contains('--clear-chats') -and $helpText.Contains('--doctor') -and $helpText.Contains('--status') -and $helpText.Contains('--models') -and $helpText.Contains('--examples') -and $helpText.Contains('--simple [on|off]') -and $helpText.Contains('--remember "note"') -and $helpText.Contains('--forget [n|all]') -and $helpText.Contains('--upgrade') -and $helpText.Contains('--version') -and $helpText.Contains('--tray [on|off]') -and $helpText.Contains('provided as-is, with no warranty or liability')) 'help lists the commands and the no-liability notice'
+    Assert ($helpText.Contains('--clear-chats') -and $helpText.Contains('--doctor') -and $helpText.Contains('--status') -and $helpText.Contains('--style <name>') -and $helpText.Contains('--compact [80%|off|handoff N]') -and $helpText.Contains('--models') -and $helpText.Contains('--examples') -and $helpText.Contains('--simple [on|off]') -and $helpText.Contains('--remember "note"') -and $helpText.Contains('--forget [n|all]') -and $helpText.Contains('--upgrade') -and $helpText.Contains('--version') -and $helpText.Contains('--tray [on|off]') -and $helpText.Contains('provided as-is, with no warranty or liability')) 'help lists the commands and the no-liability notice'
     Write-Output 'PASS privacy summary, clear chats, retention on launch, settings/autostart, doctor and help.'
 
     $trayOut = & (Join-Path $install 'buddy.cmd') --tray status
@@ -990,7 +1051,7 @@ try {
         Assert-Exit $LASTEXITCODE 0 $out "setup $level"
         Assert ($out -ccontains 'All set.') 'completion message'
         Check-Probes $offset $model
-        Assert ((Get-ChildItem -LiteralPath $homeDir -File -Recurse).Count -eq 7) 'config files, persona and /help /start commands written and no key file'
+        Assert ((Get-ChildItem -LiteralPath $homeDir -File -Recurse).Count -eq 14) 'config files, persona and /help /start/style commands written and no key file'
         Assert (-not [IO.File]::Exists((Join-Path $config 'key.dpapi')) -and -not [IO.File]::Exists((Join-Path $config 'key.txt'))) 'no plaintext or DPAPI key file remains'
         Assert ((Read-BuddyCredential $config 'provider') -ceq $key) 'provider key is stored in Windows Credential Manager'
         $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
@@ -1030,7 +1091,7 @@ try {
         Assert ($out -ccontains $withoutTools -and $out -ccontains 'All set.') 'no-tools confirmation'
         Check-ToolsDisabled
     }
-    Write-Output 'PASS scripted setup: three permission arrays, seven files, preserved instructions, both POST bodies, 401 with no writes, and no-tools warning.'
+    Write-Output 'PASS scripted setup: three permission arrays, fourteen files, preserved instructions, both POST bodies, 401 with no writes, and no-tools warning.'
 
     $ok = @{Status = 200}
     $limited = @{Status = 429}

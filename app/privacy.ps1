@@ -83,9 +83,13 @@ function Show-PrivacySummary {
     Write-Host "Main help with: $useCaseName"
     Write-Host "Explain it like I'm new: $(if ($simple) { 'On' } else { 'Off' })"
     Write-Host "Remembered notes: $(if ($noteCount) { "$noteCount (view: buddy --remember, remove: buddy --forget)" } else { 'none (add: buddy --remember "my project deadline is Friday")' })"
+    Write-Host "Auto-compaction: $(Get-BuddyCompactionLabel (Get-BuddyCompactionConfig $configDir))"
+    Write-Host "Fresh-chat handoff: $((Get-BuddyHandoffLabel $root).Text)"
     Write-Host ''
     Write-Host 'Other commands:'
     Write-Host '  buddy --status                   plain-English check of limits, key and phone connection'
+    Write-Host '  buddy --style <name>             change the default buddy style (writer, coder, research, learn, everyday)'
+    Write-Host '  buddy --compact [80%|12000t|off] control auto-compaction and fresh-chat handoff'
     Write-Host '  buddy --models [n]               show personality cards and switch provider/model'
     Write-Host '  buddy --examples                 starter prompts for what you want help with'
     Write-Host '  buddy --simple [on|off]          shorter, everyday, step-by-step answers'
@@ -195,6 +199,10 @@ switch ($actionName) {
                 if ($preset.note) { Write-Host "Free info: $($preset.note)" }
             }
         }
+        $styleId = if ($settings.Contains('useCase') -and $settings.useCase) { [string]$settings.useCase } else { 'everyday' }
+        Write-Host "Style: $((Get-BuddyUseCase $PSScriptRoot $styleId).name) - default for new chats; inside a chat use /writer, /coder, /research, /learn or /everyday"
+        Write-Host "Auto-compaction: $(Get-BuddyCompactionLabel (Get-BuddyCompactionConfig $configDir))"
+        Write-Host "Fresh-chat handoff: $((Get-BuddyHandoffLabel $root).Text)"
         $low = $false
         $usage = Get-BuddyUsageCache $root
         if ($usage) {
@@ -349,6 +357,145 @@ switch ($actionName) {
         Save-BuddyNotes $root $configDir $kept
         Write-Host "Removed note $number`: $($removed.text)"
     }
+    'style' {
+        $cases = @(Get-BuddyUseCases $PSScriptRoot)
+        $settings = Read-BuddySettings $root
+        $current = if ($settings.Contains('useCase') -and $settings.useCase) { [string]$settings.useCase } else { 'everyday' }
+        $orderedStyleIds = @('writing', 'coding', 'research', 'learning', 'everyday')
+        $orderedCases = @()
+        $orderedNames = @()
+        foreach ($styleId in $orderedStyleIds) {
+            foreach ($case in $cases) {
+                if ([string]$case.id -ieq $styleId) { $orderedCases += $case; $orderedNames += Get-BuddyStyleCommand $styleId }
+            }
+        }
+        if (-not $Extra) {
+            Write-Host 'Buddy styles (switch anytime inside a chat with the slash command):'
+            foreach ($case in $orderedCases) {
+                $commandName = Get-BuddyStyleCommand ([string]$case.id)
+                $mark = if ([string]$case.id -ieq $current) { '*' } else { ' ' }
+                Write-Host ("{0} /{1,-10} {2}" -f $mark, $commandName, $case.name)
+            }
+            Write-Host 'Change the default for new chats: buddy --style writer (or coder, research, learn, everyday).'
+            Write-Host 'Inside a chat, type /writer, /coder, /research, /learn or /everyday to switch that chat on the fly; /simple and /normal toggle simpler answers.'
+            exit 0
+        }
+        $choice = $Extra.Trim().ToLowerInvariant()
+        $aliases = @{ 'writer' = 'writing'; 'writing' = 'writing'; 'coder' = 'coding'; 'code' = 'coding'; 'coding' = 'coding'; 'research' = 'research'; 'researcher' = 'research'; 'learn' = 'learning'; 'learning' = 'learning'; 'everyday' = 'everyday'; 'daily' = 'everyday'; 'general' = 'everyday' }
+        $targetId = if ($aliases.ContainsKey($choice)) { $aliases[$choice] } else { $choice }
+        $target = $null
+        foreach ($case in $cases) { if ([string]$case.id -ieq $targetId) { $target = $case; break } }
+        if (-not $target) {
+            $names = $orderedNames -join ', '
+            Write-Host "Pick a style: $names (for example buddy --style writer)."
+            exit 1
+        }
+        if (-not [IO.Directory]::Exists($configDir)) { $null = [IO.Directory]::CreateDirectory($configDir) }
+        $utf8 = New-Object Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText([IO.Path]::Combine($configDir, 'persona.md'), (Get-BuddyPersonaText $PSScriptRoot ([string]$target.id)), $utf8)
+        $settings['useCase'] = [string]$target.id
+        Save-BuddySettings $root $settings
+        Set-BuddyInstructions $configDir
+        $commandName = Get-BuddyStyleCommand ([string]$target.id)
+        Write-Host "Default buddy style is now $($target.name). New chats use it automatically."
+        Write-Host "In a chat already open, type /$commandName to switch it there too (or /writer, /coder, /research, /learn, /everyday)."
+        exit 0
+    }
+    'compact' {
+        $configFile = [IO.Path]::Combine($configDir, 'opencode.json')
+        $arg = if ($Extra) { $Extra.Trim() } else { '' }
+        $arg2 = if ($Confirm) { $Confirm.Trim() } else { '' }
+        if (-not $arg) {
+            $compaction = Get-BuddyCompactionConfig $configDir
+            $handoff = Get-BuddyHandoffLabel $root
+            Write-Host "Auto-compaction: $(Get-BuddyCompactionLabel $compaction)"
+            Write-Host "Fresh-chat handoff: $($handoff.Text)"
+            if ($handoff.Count -gt 0) {
+                $times = if ($handoff.Count -eq 1) { 'once' } else { "$($handoff.Count) times" }
+                Write-Host "When one chat has been compacted $times, buddy starts a fresh chat with the handoff notes and leaves you a note in the old chat."
+            }
+            Write-Host 'Set it:'
+            Write-Host '  buddy --compact 80%        auto-compact when a chat is about 80% full (10%-95%)'
+            Write-Host '  buddy --compact 12000t     auto-compact when fewer than 12,000 tokens of room are left'
+            Write-Host '  buddy --compact off        turn auto-compaction off'
+            Write-Host '  buddy --compact on         turn auto-compaction back on'
+            Write-Host '  buddy --compact default    use the default compaction point'
+            Write-Host '  buddy --compact handoff 3  start a fresh chat after 3 compactions (off to disable)'
+            exit 0
+        }
+        if ($arg -ieq 'handoff') {
+            if (-not $arg2) { Write-Host 'Use: buddy --compact handoff 2 (or off).'; exit 1 }
+            $settings = Read-BuddySettings $root
+            if ($arg2 -ieq 'off' -or $arg2 -eq '0') {
+                $settings['handoffAfter'] = 0
+                Save-BuddySettings $root $settings
+                Write-Host 'Fresh-chat handoff is off. Long chats will keep compacting in place.'
+                exit 0
+            }
+            $n = 0
+            if ($arg2 -ieq 'default') { $n = 2 }
+            elseif (-not [int]::TryParse($arg2, [ref]$n) -or $n -lt 1 -or $n -gt 10) {
+                Write-Host 'Pick a handoff count from 1 to 10, or off (default is 2).'
+                exit 1
+            }
+            $settings['handoffAfter'] = $n
+            Save-BuddySettings $root $settings
+            Write-Host "Fresh-chat handoff is on: after $n compaction(s) in one chat, buddy will start a fresh chat with the handoff notes and leave you a note in the old chat."
+            exit 0
+        }
+        if (-not [IO.File]::Exists($configFile)) { Write-Host 'Set up buddy first: run buddy --setup.'; exit 1 }
+        $config = $null
+        try { $config = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($configFile)) } catch {
+            Write-Host 'buddy cannot read its config file. Run buddy --setup to fix it.'
+            exit 1
+        }
+        if ($null -eq $config) { $config = [pscustomobject]@{} }
+        $existing = @{}
+        if ($config.PSObject.Properties['compaction'] -and $config.compaction) {
+            foreach ($property in $config.compaction.PSObject.Properties) { $existing[$property.Name] = $property.Value }
+        }
+        $mode = $arg.ToLowerInvariant()
+        $offMessage = ''
+        if ($mode -eq 'off') {
+            $existing['auto'] = $false
+            $offMessage = 'Auto-compaction is off. Long chats will eventually hit the model window; run /compact or buddy --compact on before that.'
+        } elseif ($mode -eq 'on') {
+            $existing['auto'] = $true
+        } elseif ($mode -eq 'default') {
+            $existing['auto'] = $true
+            if ($existing.ContainsKey('buffer')) { $existing.Remove('buffer') }
+        } elseif ($mode -match '^([0-9]+)%$') {
+            $full = [int]$Matches[1]
+            if ($full -lt 10 -or $full -gt 95) {
+                Write-Host 'Pick a fill level from 10% to 95%, for example buddy --compact 80%.'
+                exit 1
+            }
+            $existing['auto'] = $true
+            $existing['buffer'] = "$(100 - $full)%"
+        } elseif ($mode -match '^([0-9]+)t?$') {
+            $tokens = 0
+            if (-not [int]::TryParse($Matches[1], [ref]$tokens) -or $tokens -lt 500 -or $tokens -gt 200000) {
+                Write-Host 'Token room must be between 500 and 200000, for example buddy --compact 12000t.'
+                exit 1
+            }
+            $existing['auto'] = $true
+            $existing['buffer'] = $tokens
+        } else {
+            Write-Host 'Use: buddy --compact [on|off|default|80%|12000t|handoff N]. Run buddy --compact alone to see what each means.'
+            exit 1
+        }
+        $newCompaction = [pscustomobject]$existing
+        $config | Add-Member -NotePropertyName compaction -NotePropertyValue $newCompaction -Force
+        [IO.File]::WriteAllText($configFile, (ConvertTo-Json $config -Depth 10), (New-Object Text.UTF8Encoding($false)))
+        $compactionNow = Get-BuddyCompactionConfig $configDir
+        if ($offMessage) { Write-Host $offMessage }
+        else { Write-Host "Auto-compaction: $(Get-BuddyCompactionLabel $compactionNow)" }
+        if ($mode -ne 'off') {
+            $handoff = Get-BuddyHandoffLabel $root
+            Write-Host "Fresh-chat handoff: $($handoff.Text)."
+        }
+        Write-Host 'Takes effect for new chat turns (opencode reloads its config automatically).'
+    }
     'upgrade' {
         Write-Host 'Want more requests or a stronger model?'
         Write-Host '1. Add another free provider: run buddy --setup and pick one (OpenRouter, dl.new, Gemini, Groq, Requesty, Kado).'
@@ -408,7 +555,7 @@ switch ($actionName) {
         }
     }
     default {
-        Write-Host 'Use: buddy --privacy | --status | --models | --examples | --simple [on|off] | --remember "note" | --forget [n|all] | --clear-chats [days|yes] | --export-chats | --settings | --upgrade | --version'
+        Write-Host 'Use: buddy --privacy | --status | --style <name> | --compact [on|off|80%|12000t|handoff N] | --models | --examples | --simple [on|off] | --remember "note" | --forget [n|all] | --clear-chats [days|yes] | --export-chats | --settings | --upgrade | --version'
         exit 1
     }
 }

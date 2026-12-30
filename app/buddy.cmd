@@ -34,6 +34,8 @@ if /i "%~1"=="--export-chats" goto exportchats
 if /i "%~1"=="--settings" goto settings
 if /i "%~1"=="--doctor" goto doctor
 if /i "%~1"=="--status" goto status
+if /i "%~1"=="--style" goto style
+if /i "%~1"=="--compact" goto compact
 if /i "%~1"=="--models" goto models
 if /i "%~1"=="--examples" goto examples
 if /i "%~1"=="--ideas" goto examples
@@ -74,6 +76,12 @@ exit /b %errorlevel%
 :status
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" status
 exit /b %errorlevel%
+:style
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" style %2
+exit /b %errorlevel%
+:compact
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" compact %2 %3
+exit /b %errorlevel%
 :models
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" models %2
 exit /b %errorlevel%
@@ -111,6 +119,8 @@ echo   buddy --settings       change chat history and phone-at-login
 echo   buddy --setup          change provider, key, freedom or search key
 echo   buddy --doctor         check buddy is healthy and reachable
 echo   buddy --status         plain-English check of limits, key and phone connection
+echo   buddy --style ^<name^>   change default buddy style (writer, coder, research, learn, everyday)
+echo   buddy --compact [80%%^|off^|handoff N] control auto-compaction and fresh-chat handoff
 echo   buddy --models [n]     show personality cards and switch provider/model
 echo   buddy --examples       starter prompts for what you want help with
 echo   buddy --simple [on^|off] shorter, everyday, step-by-step answers

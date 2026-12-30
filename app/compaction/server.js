@@ -1,0 +1,177 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+
+const DEFAULT_HANDOFF_AFTER = 2
+const MAX_REMEMBERED_SESSIONS = 200
+
+function stateFile() {
+  try {
+    const base = process.env.XDG_STATE_HOME || (process.env.HOME ? join(process.env.HOME, ".local", "state") : "")
+    if (!base) return ""
+    return join(base, "opencode", "buddy-compaction.json")
+  } catch {
+    return ""
+  }
+}
+
+function settingsFile() {
+  try {
+    if (process.env.XDG_CONFIG_HOME) return join(process.env.XDG_CONFIG_HOME, "..", "buddy-settings.json")
+    if (process.env.BUDDY_HOME) return join(process.env.BUDDY_HOME, "home", "buddy-settings.json")
+    if (process.env.HOME) return join(process.env.HOME, ".local", "share", "buddy", "home", "buddy-settings.json")
+    if (process.env.LOCALAPPDATA) return join(process.env.LOCALAPPDATA, "buddy", "home", "buddy-settings.json")
+    return ""
+  } catch {
+    return ""
+  }
+}
+
+function readJson(file, fallback) {
+  if (!file) return fallback
+  try { return JSON.parse(readFileSync(file, "utf8")) } catch { return fallback }
+}
+
+function writeJson(file, value) {
+  if (!file) return
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(value), "utf8")
+  } catch {}
+}
+
+function handoffThreshold() {
+  const file = settingsFile()
+  if (!file) return DEFAULT_HANDOFF_AFTER
+  const settings = readJson(file, null)
+  if (settings && settings.handoffAfter !== undefined && settings.handoffAfter !== null && settings.handoffAfter !== "") {
+    const value = Number(settings.handoffAfter)
+    if (Number.isFinite(value)) return Math.max(0, Math.floor(value))
+  }
+  return DEFAULT_HANDOFF_AFTER
+}
+
+function loadState() {
+  const data = readJson(stateFile(), { sessions: {} })
+  if (!data || typeof data !== "object") return { sessions: {} }
+  if (!data.sessions || typeof data.sessions !== "object") data.sessions = {}
+  return data
+}
+
+function saveState(state) {
+  const file = stateFile()
+  if (!file) return
+  const entries = Object.entries(state.sessions || {})
+  if (entries.length > MAX_REMEMBERED_SESSIONS) {
+    entries.sort((a, b) => (Number(b[1]?.updated) || 0) - (Number(a[1]?.updated) || 0))
+    state = { sessions: Object.fromEntries(entries.slice(0, MAX_REMEMBERED_SESSIONS)) }
+  }
+  writeJson(file, state)
+}
+
+function continuationTitle(title) {
+  const base = String(title || "Earlier chat").replace(/^Continued:\s*/i, "").trim() || "Earlier chat"
+  return ("Continued: " + base).slice(0, 80)
+}
+
+function buildHandoff(notes, title) {
+  const clean = String(notes || "").trim()
+  const summary = clean || "(No summary text was provided by the earlier chat; ask the user briefly what they were working on.)"
+  return [
+    "This is a handoff from an earlier buddy chat that grew long and was compacted. Continue helping the user from where that chat left off.",
+    "Pick up the thread naturally in one short opening message. Do not repeat these notes back in full or mention compaction unless the user asks.",
+    "",
+    "Earlier chat title: " + (title || "Earlier chat"),
+    "",
+    "Handoff notes from the earlier chat:",
+    summary,
+  ].join("\n")
+}
+
+function buildNotice(count, newTitle) {
+  return "[buddy notice shown to the user] This chat has been compacted " + count + " times, so answer quality can slip. " +
+    "A fresh chat titled \"" + newTitle + "\" has been started with the full handoff so you can carry on seamlessly. " +
+    "Open it from your chat list to continue there. If the user keeps writing here, remind them about the fresh chat."
+}
+
+async function handleCompactionEnded(ctx, event) {
+  const data = event?.data || {}
+  const sessionID = data.sessionID
+  if (!sessionID) return
+  const threshold = handoffThreshold()
+  const state = loadState()
+  const current = state.sessions[sessionID] || {}
+  const count = (Number(current.count) || 0) + 1
+  const record = { ...current, count, updated: Date.now() }
+  state.sessions[sessionID] = record
+  saveState(state)
+  if (threshold <= 0 || record.handedOff || count < threshold) return
+  record.handedOff = true
+  saveState(state)
+  try {
+    let old = null
+    try { old = await ctx.session.get({ sessionID }) } catch {}
+    const title = old && old.title ? String(old.title) : "Earlier chat"
+    const newTitle = continuationTitle(title)
+    const created = await ctx.session.create({ title: newTitle, metadata: { buddyHandoffFrom: sessionID } })
+    const newID = created && (created.id || created.sessionID || (created.data && created.data.id))
+    if (!newID) throw new Error("Could not create the continuation chat.")
+    let notes = String(data.text || "").trim()
+    if (!notes) {
+      try {
+        const messages = await ctx.session.context({ sessionID })
+        const summary = [...(messages || [])].reverse().find((message) => message && message.type === "compaction" && message.summary)
+        if (summary) notes = String(summary.summary || "")
+      } catch {}
+    }
+    await ctx.session.prompt({ sessionID: newID, text: buildHandoff(notes, title), delivery: "steer" })
+    record.newSessionID = String(newID)
+    record.newTitle = newTitle
+    delete record.lastError
+    state.sessions[sessionID] = record
+    saveState(state)
+    try {
+      await ctx.session.synthetic({ sessionID, text: buildNotice(count, newTitle), description: "Fresh chat handoff", resume: true })
+    } catch {}
+  } catch (error) {
+    record.handedOff = false
+    record.lastError = String(error?.message || error).slice(0, 300)
+    state.sessions[sessionID] = record
+    saveState(state)
+    try {
+      await ctx.session.synthetic({
+        sessionID,
+        text: "Buddy note for the user: this chat has been compacted several times, so answer quality can slip. Start a fresh chat with /new or the new chat button so you can carry on cleanly.",
+        description: "Compaction handoff",
+        resume: true,
+      })
+    } catch {}
+  }
+}
+
+export default {
+  id: "buddy-compaction",
+  async setup(ctx) {
+    const stream = ctx.event.subscribe({ types: ["session.compaction.ended", "session.deleted"] })
+    ;(async () => {
+      try {
+        for await (const event of stream) {
+          try {
+            if (!event) continue
+            if (event.type === "session.compaction.ended") {
+              await handleCompactionEnded(ctx, event)
+            } else if (event.type === "session.deleted") {
+              const sessionID = event.data?.sessionID
+              if (sessionID) {
+                const state = loadState()
+                if (state.sessions[sessionID]) {
+                  delete state.sessions[sessionID]
+                  saveState(state)
+                }
+              }
+            }
+          } catch {}
+        }
+      } catch {}
+    })()
+  },
+}

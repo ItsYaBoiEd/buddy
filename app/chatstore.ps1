@@ -95,6 +95,17 @@ function Get-BuddyUseCase([string]$AppDir, [string]$Id) {
     return $cases[0]
 }
 
+function Get-BuddyStyleCommand([string]$Id) {
+    switch ([string]$Id) {
+        'writing' { return 'writer' }
+        'coding' { return 'coder' }
+        'research' { return 'research' }
+        'learning' { return 'learn' }
+        'everyday' { return 'everyday' }
+        default { return 'everyday' }
+    }
+}
+
 function Get-BuddyPersonaText([string]$AppDir, [string]$Id) {
     $case = Get-BuddyUseCase $AppDir $Id
     $name = ([string]$case.name).ToLowerInvariant()
@@ -118,6 +129,53 @@ function Set-BuddyInstructions([string]$ConfigDir) {
         $config | Add-Member -NotePropertyName instructions -NotePropertyValue ([string[]]$names.ToArray()) -Force
         [IO.File]::WriteAllText($configFile, (ConvertTo-Json $config -Depth 10), (New-Object Text.UTF8Encoding($false)))
     } catch {}
+}
+
+function Get-BuddyCompactionConfig([string]$ConfigDir) {
+    $result = @{ Present = $false; Auto = $true; Buffer = $null; Background = $null; KeepTokens = $null }
+    $file = [IO.Path]::Combine($ConfigDir, 'opencode.json')
+    if (-not [IO.File]::Exists($file)) { return $result }
+    try {
+        $config = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))
+        if ($config.PSObject.Properties['compaction'] -and $config.compaction) {
+            $result.Present = $true
+            $compaction = $config.compaction
+            if ($compaction.PSObject.Properties['auto'] -and $null -ne $compaction.auto) { $result.Auto = [bool]$compaction.auto }
+            if ($compaction.PSObject.Properties['buffer'] -and $null -ne $compaction.buffer) { $result.Buffer = $compaction.buffer }
+            if ($compaction.PSObject.Properties['background'] -and $null -ne $compaction.background) { $result.Background = [bool]$compaction.background }
+            if ($compaction.PSObject.Properties['keep'] -and $compaction.keep -and $compaction.keep.PSObject.Properties['tokens']) {
+                $result.KeepTokens = [int]$compaction.keep.tokens
+            }
+        }
+    } catch {}
+    return $result
+}
+
+function Get-BuddyCompactionLabel($Compaction) {
+    if ($null -eq $Compaction) { return 'on - default (when the chat nears the top of the model window)' }
+    if ($Compaction.ContainsKey('Auto') -and -not $Compaction.Auto) { return 'off' }
+    $buffer = if ($Compaction.ContainsKey('Buffer')) { $Compaction.Buffer } else { $null }
+    if ($null -ne $buffer -and [string]$buffer -ne '') {
+        $text = [string]$buffer
+        if ($text -match '^([0-9]+(?:\.[0-9]+)?)%$') {
+            $room = [double]$Matches[1]
+            $full = [Math]::Round(100 - $room, 0)
+            return "on - compacts when the chat is about $full% full ($text of the model's window kept free)"
+        }
+        return "on - compacts when fewer than $text tokens of room are left in the model's window"
+    }
+    return 'on - default (when the chat nears the top of the model window)'
+}
+
+function Get-BuddyHandoffLabel([string]$Root) {
+    $settings = Read-BuddySettings $Root
+    $has = $settings.Contains('handoffAfter') -and $null -ne $settings['handoffAfter'] -and [string]$settings['handoffAfter'] -ne ''
+    $count = if ($has) { [int]$settings['handoffAfter'] } else { 2 }
+    if ($count -le 0) { return @{ Count = 0; Text = 'off'; IsDefault = $false } }
+    $isDefault = (-not $has) -or ($count -eq 2)
+    $text = if ($count -eq 1) { 'after 1 compaction' } else { "after $count compactions" }
+    if ($isDefault) { $text += ' (default)' }
+    return @{ Count = $count; Text = $text; IsDefault = $isDefault }
 }
 
 function Get-BuddyNotesPath([string]$Root) {
@@ -330,7 +388,7 @@ function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.13.0'
+    return '0.14.0'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {

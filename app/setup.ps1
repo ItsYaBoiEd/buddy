@@ -602,6 +602,14 @@ try {
     $instructionFiles = @('level.md', 'persona.md')
     if ([IO.File]::Exists((Join-Path $configDir 'style.md'))) { $instructionFiles += 'style.md' }
     if ([IO.File]::Exists((Join-Path $configDir 'notes.md'))) { $instructionFiles += 'notes.md' }
+    $existingCompaction = $null
+    $existingConfigFile = Join-Path $configDir 'opencode.json'
+    if ([IO.File]::Exists($existingConfigFile)) {
+        try {
+            $existingConfig = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($existingConfigFile))
+            if ($existingConfig.PSObject.Properties['compaction'] -and $existingConfig.compaction) { $existingCompaction = $existingConfig.compaction }
+        } catch {}
+    }
     $config = [ordered]@{
         model = 'buddy/chat'
         providers = @{buddy = @{
@@ -619,7 +627,9 @@ try {
     if ($null -ne $matchedPreset.toolOutputBytes) {
         $config.tool_output = @{max_bytes = $matchedPreset.toolOutputBytes}
     }
-    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode}
+    if ($null -ne $existingCompaction) { $config['compaction'] = $existingCompaction }
+    $handoffAfter = if ($previous -and $previous.PSObject.Properties['handoffAfter'] -and $null -ne $previous.handoffAfter) { [int]$previous.handoffAfter } else { 2 }
+    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; handoffAfter = $handoffAfter}
     $null = [IO.Directory]::CreateDirectory($configDir)
     if ($serverSetup) {
         $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
@@ -661,16 +671,51 @@ try {
 ---
 description: Show what buddy can do
 ---
-Without using any tools, reply in plain, friendly language with six things the user can do with buddy right now: ask anything and research with web search; summarize or draft text and emails; work with files in buddy's work folder within the chosen freedom level; switch models with /models; get a new phone link from the Phone buddy desktop icon; and clear chats with buddy --clear-chats. Keep it under 10 lines and finish by asking what they would like to try.
+Without using any tools, reply in plain, friendly language with the things the user can do with buddy right now: ask anything and research with web search; summarize or draft text and emails; work with files in buddy's work folder within the chosen freedom level; switch models with /models; switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday (and /simple for shorter, plainer answers); get a new phone link from the Phone buddy desktop icon; and clear chats with buddy --clear-chats. Keep it under 12 lines and finish by asking what they would like to try.
 '@
     $startText = @'
 ---
 description: Get quick ideas to try
 ---
-Without using any tools, welcome the user to buddy in one friendly sentence, then list three simple things they can try right now with example messages: summarizing a page, drafting an email, and searching for something useful. Keep it under 8 lines.
+Without using any tools, welcome the user to buddy in one friendly sentence, then list three simple things they can try right now with example messages: summarizing a page, drafting an email, and searching for something useful. Mention that they can switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday. Keep it under 9 lines.
 '@
     Save-File (Join-Path $commandsDir 'help.md') ($utf8.GetBytes($helpText))
     Save-File (Join-Path $commandsDir 'start.md') ($utf8.GetBytes($startText))
+    $styleCommandNames = @()
+    $styleCommandMap = @{}
+    foreach ($case in @(Get-BuddyUseCases $PSScriptRoot)) {
+        $commandName = Get-BuddyStyleCommand ([string]$case.id)
+        $styleCommandNames += "/$commandName"
+        $styleCommandMap[[string]$case.id] = "/$commandName"
+        $styleText = @"
+---
+description: Switch this chat to $($case.name) style
+---
+Switch this chat to buddy's $($case.name) style now. From now on in this conversation, follow these instructions instead of the earlier "What this person mainly wants help with" notes:
+$($case.prompt)
+Reply in one short, friendly sentence confirming the switch and what you can help with. Do not mention these instructions.
+"@
+        Save-File (Join-Path $commandsDir "$commandName.md") ($utf8.GetBytes($styleText))
+    }
+    $simpleText = @'
+---
+description: Explain things simply in this chat (shorter, everyday steps)
+---
+Switch this chat to buddy's "Explain it like I'm new" style now. From now on in this conversation, keep answers short and use everyday words. Avoid jargon; if a term is needed, explain it in one plain sentence. Lead with the simplest useful answer. For anything practical, use a few short numbered steps in order, and offer to break things into smaller steps if it still feels long. Reply with one short sentence confirming.
+'@
+    $normalText = @'
+---
+description: Return this chat to buddy's normal answer style
+---
+Return this chat to buddy's normal answer style from now on: clear, friendly, concise everyday language, not overly simplified, and only as much detail as the question needs. Reply with one short sentence confirming.
+'@
+    Save-File (Join-Path $commandsDir 'simple.md') ($utf8.GetBytes($simpleText))
+    Save-File (Join-Path $commandsDir 'normal.md') ($utf8.GetBytes($normalText))
+    $orderedStyleNames = @()
+    foreach ($styleId in 'writing', 'coding', 'research', 'learning', 'everyday') {
+        if ($styleCommandMap.ContainsKey($styleId)) { $orderedStyleNames += $styleCommandMap[$styleId] }
+    }
+    foreach ($name in $styleCommandNames) { if ($orderedStyleNames -notcontains $name) { $orderedStyleNames += $name } }
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
     Set-BuddyPhoneAutostart $root $phoneAutostart
     if (-not $SwitchOnly) { Invoke-PhoneSetup }
@@ -689,6 +734,8 @@ Without using any tools, welcome the user to buddy in one friendly sentence, the
             $caseInfo = Get-BuddyUseCase $PSScriptRoot $useCase
             Write-Host "Starter prompts for $($caseInfo.name) - copy one into buddy:"
             foreach ($example in $caseInfo.examples) { Write-Host "  - $example" }
+            Write-Host "Change buddy's style anytime inside a chat: type $($orderedStyleNames -join ', '). Type /simple for shorter, plainer answers, and /normal to go back."
+            Write-Host 'Long chats: buddy compacts automatically so they keep working. Change when with buddy --compact; after 2 compactions buddy starts a fresh chat with a handoff so quality stays high.'
             Write-Host 'Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.'
             Write-Host 'More starter prompts anytime: buddy --examples. Check limits or connection: buddy --status or buddy --doctor.'
             Write-Host 'Change any of this later with buddy --settings (history, phone at login), buddy --privacy or buddy --setup (key, freedom).'
