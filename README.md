@@ -307,7 +307,8 @@ buddy's folder for a later install.
 GitHub Actions runs the checks on every push and pull request (`.github/workflows/ci.yml`): JavaScript and shell
 syntax, the public export tests, Windows static checks (`tools/check-code.ps1`, which also rejects silent empty catch
 blocks and scripts over 500 lines), the full Windows app tests (`tests/test-app.ps1`) and the install tests
-(`tests/test-install.ps1`). Run the same static check locally with:
+(`tests/test-install.ps1`). `release.ps1` also runs the same checks and test suites automatically before it builds a
+release (use `-SkipTests` only for an emergency). Run the same static check locally with:
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-code.ps1

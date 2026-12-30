@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateNotNullOrEmpty()]
     [string] $Version,
-    [string] $OpencodeDir
+    [string] $OpencodeDir,
+    [switch] $SkipTests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,6 +51,19 @@ try {
     }
     if ($Version.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) {
         throw 'The version must be usable in a Windows file name.'
+    }
+    if (-not $SkipTests) {
+        # Release gate: run the same public checks as CI before building any release artifacts.
+        foreach ($step in @(
+            @{ Name = 'code checks'; Path = (Join-Path $PSScriptRoot 'tools\check-code.ps1') },
+            @{ Name = 'app tests'; Path = (Join-Path $PSScriptRoot 'tests\test-app.ps1') },
+            @{ Name = 'install tests'; Path = (Join-Path $PSScriptRoot 'tests\test-install.ps1') }
+        )) {
+            if (-not [IO.File]::Exists($step.Path)) { continue }
+            Write-Host "Release preflight: $($step.Name)..."
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $step.Path
+            if ($LASTEXITCODE -ne 0) { throw "Release preflight failed: $($step.Name)." }
+        }
     }
     $scratch = Join-Path $PSScriptRoot '.scratch'
     $build = Join-Path $scratch ('release-' + [guid]::NewGuid().ToString('N'))
