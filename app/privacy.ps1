@@ -71,6 +71,10 @@ function Show-PrivacySummary {
     Write-Host '  buddy --export-chats             save sanitized copies to the exports folder'
     Write-Host '  buddy --settings                 change history retention or phone start at login'
     Write-Host '  buddy --doctor                   check buddy is healthy'
+    Write-Host '  buddy --models                   list models with free options first'
+    Write-Host '  buddy --upgrade                  show the easiest next paid/free option'
+    Write-Host '  buddy --version                  show version and check for updates'
+    Write-Host '  buddy --tray [on|off]            phone status tray icon'
 }
 
 switch ($actionName) {
@@ -105,6 +109,50 @@ switch ($actionName) {
             }
         }
         Write-Host "Exported $count chat(s) to $folder"
+    }
+    'models' {
+        $settings = Read-BuddySettings $root
+        $currentUrl = if ($settings.Contains('baseURL')) { [string]$settings.baseURL } else { '' }
+        $currentProvider = if ($settings.Contains('provider')) { [string]$settings.provider } else { '' }
+        $currentModel = if ($settings.Contains('model')) { [string]$settings.model } else { '' }
+        Write-Host 'Models for buddy - free options first:'
+        $presets = @()
+        $presetFile = Join-Path $PSScriptRoot 'profile\providers.json'
+        if ([IO.File]::Exists($presetFile)) { try { $presets = @(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($presetFile))) } catch {} }
+        foreach ($preset in $presets) {
+            $label = Get-BuddyModelLabel ([string]$preset.baseURL)
+            $mark = if ([string]$preset.baseURL -ieq $currentUrl) { '* ' } else { '  ' }
+            Write-Host "$mark$label - $($preset.name)"
+        }
+        if ($currentUrl -and -not ($presets | Where-Object { $_.baseURL -ieq $currentUrl })) {
+            Write-Host "* $(Get-BuddyModelLabel $currentUrl) - $currentProvider ($currentModel)"
+        }
+        Write-Host ''
+        Write-Host "Current: $currentProvider - model $currentModel"
+        Write-Host 'Switch inside buddy with /models, or run buddy --setup to change provider or key.'
+    }
+    'upgrade' {
+        Write-Host 'Want more requests or a stronger model?'
+        Write-Host '1. Add another free provider: run buddy --setup and pick one (OpenRouter, dl.new, Gemini, Groq, Requesty, Kado).'
+        Write-Host '2. Cheapest paid option in the preset list: Refuseless (cheap per use) - https://refuseless.com - choose Refuseless in buddy --setup.'
+        Write-Host '3. Or choose Other in buddy --setup for any OpenAI-compatible service you already pay for.'
+        Write-Host 'Current provider/model:'
+        $settings = Read-BuddySettings $root
+        if ($settings.Contains('provider')) { Write-Host "  $($settings.provider) - $($settings.model)" }
+    }
+    'version' {
+        $local = Get-BuddyLocalVersion $root
+        Write-Host "buddy $local"
+        $latest = Get-BuddyLatestVersion $root -Force
+        if ($latest) {
+            if ((Compare-BuddyVersions $latest $local) -gt 0) {
+                Write-Host "A newer version is available: v$latest. Run the install line again to update; chats and settings are kept."
+            } else {
+                Write-Host "You're up to date (latest release: v$latest)."
+            }
+        } else {
+            Write-Host 'Could not check for updates right now.'
+        }
     }
     'settings' {
         while ($true) {
@@ -141,7 +189,7 @@ switch ($actionName) {
         }
     }
     default {
-        Write-Host 'Use: buddy --privacy | --clear-chats [days|yes] | --export-chats | --settings'
+        Write-Host 'Use: buddy --privacy | --clear-chats [days|yes] | --export-chats | --settings | --models | --upgrade | --version'
         exit 1
     }
 }

@@ -6,22 +6,54 @@ $work = [IO.Path]::Combine($root, 'work')
 
 . (Join-Path $PSScriptRoot 'secrets.ps1')
 Import-BuddySecretsEnv $configDir
+$chatStore = Join-Path $PSScriptRoot 'chatstore.ps1'
+if ([IO.File]::Exists($chatStore)) { . $chatStore }
 
-# One-time welcome screen on the first normal launch.
+# One-time clickable welcome window on the first normal launch.
+$welcomePrompt = ''
 $welcomeFile = [IO.Path]::Combine($root, 'home', 'welcomed')
 if (-not [IO.File]::Exists($welcomeFile) -and -not $env:BUDDY_TEST_CAPTURE -and -not $env:BUDDY_NO_WELCOME) {
     $redirected = $false
     try { $redirected = [Console]::IsOutputRedirected } catch {}
     if (-not $redirected) {
-        Write-Host ''
-        Write-Host '============================================================'
-        Write-Host " You're set up! This is buddy."
-        Write-Host ' Type anything to try me, or click Phone buddy on your desktop to use me from your phone.'
-        Write-Host ' Try: "Summarize this page: <link>"  |  "Help me write an email"  |  "Find free AI tools"'
-        Write-Host ' Type /help or /start for ideas, /models to switch models.'
-        Write-Host '============================================================'
-        Write-Host ' Press Enter to open buddy...'
-        try { [void](Read-Host) } catch {}
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            Add-Type -AssemblyName System.Drawing
+            $form = New-Object Windows.Forms.Form
+            $form.Text = 'Welcome to buddy'
+            $form.Width = 500
+            $form.Height = 340
+            $form.StartPosition = 'CenterScreen'
+            $form.FormBorderStyle = 'FixedDialog'
+            $form.MaximizeBox = $false
+            $title = New-Object Windows.Forms.Label
+            $title.Text = "You're set up! This is buddy.`nPick one to start, or close this and type anything in buddy:"
+            $title.Left = 18; $title.Top = 14; $title.Width = 450; $title.Height = 44
+            $form.Controls.Add($title)
+            $examples = @(
+                @('Summarize a page', 'Ask me for a link, then summarize that page.'),
+                @('Write an email', 'Help me write an email. Ask me who it is to and what it should say.'),
+                @('Explain something', 'Explain something simply. Ask me what I want explained.'),
+                @('Search free AI tools', 'Search for free AI tools for students and compare the top three.')
+            )
+            $top = 62
+            foreach ($example in $examples) {
+                $button = New-Object Windows.Forms.Button
+                $button.Text = $example[0]
+                $button.Tag = $example[1]
+                $button.Left = 18; $button.Top = $top; $button.Width = 450; $button.Height = 38
+                $button.Add_Click({ $script:welcomePrompt = [string]$this.Tag; $form.Close() })
+                $form.Controls.Add($button)
+                $top += 46
+            }
+            $phoneNote = New-Object Windows.Forms.Label
+            $phoneNote.Text = 'Phone buddy icon on your desktop gives a new phone link anytime.'
+            $phoneNote.Left = 18; $phoneNote.Top = 258; $phoneNote.Width = 450; $phoneNote.Height = 20
+            $form.Controls.Add($phoneNote)
+            [void]$form.ShowDialog()
+        } catch {
+            Write-Host "You're set up! This is buddy. Type anything to try me, or click Phone buddy on your desktop to use me from your phone."
+        }
         try {
             $welcomeDir = [IO.Path]::GetDirectoryName($welcomeFile)
             if (-not [IO.Directory]::Exists($welcomeDir)) { $null = [IO.Directory]::CreateDirectory($welcomeDir) }
@@ -29,6 +61,12 @@ if (-not [IO.File]::Exists($welcomeFile) -and -not $env:BUDDY_TEST_CAPTURE -and 
         } catch {}
     }
 }
+
+# A simple new-version note (cached once a day, skipped in tests).
+try {
+    $updateNotice = Get-BuddyUpdateNotice $root
+    if ($updateNotice) { Write-Host $updateNotice }
+} catch {}
 
 # Apply the chosen chat-history retention before opening buddy.
 $chatStore = Join-Path $PSScriptRoot 'chatstore.ps1'
@@ -47,7 +85,9 @@ $ErrorActionPreference = $saved
 $continue = @()
 if ($listCode -eq 0 -and (($list -join "`n") -cmatch '(?m)^ses_')) { $continue = @('--continue') }
 $ErrorActionPreference = 'Continue'
-& $exe $work @continue
+$launchArgs = @($work) + $continue
+if ($welcomePrompt) { $launchArgs += @('--prompt', $welcomePrompt) }
+& $exe @launchArgs
 $code = $LASTEXITCODE
 $ErrorActionPreference = $saved
 

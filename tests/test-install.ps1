@@ -191,7 +191,10 @@ try {
     try {
         $entries = $zip.Entries | Where-Object Name | ForEach-Object { $_.FullName }
         Assert-Names $entries @('app/buddy.cmd', 'app/buddy.sh', 'app/profile/config.txt', 'app/LICENSE', 'app/THIRD-PARTY-NOTICES.md',
-            'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md')
+            'app/version.txt', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md')
+        $reader = [IO.StreamReader]::new($zip.GetEntry('app/version.txt').Open())
+        try { $packedVersion = $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
+        Assert ($packedVersion -ceq '1.0.0') 'Release writes the requested version into app/version.txt.'
     } finally { $zip.Dispose() }
     $linuxInstaller = Read-ShellScript (Join-Path $dist 'install.sh')
     $expectedInstaller = (Read-ShellScript (Join-Path $repo 'install.template.sh')).Replace(

@@ -84,7 +84,7 @@ case ${1:-} in
             exit 1
         fi
         exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/phone.ps1" "${@:2}" ;;
-    --privacy|--clear-chats|--export-chats|--settings|--doctor)
+    --privacy|--clear-chats|--export-chats|--settings|--doctor|--models|--upgrade|--version)
         if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/privacy.ps1 || ! -f $root/runtime/opencode ]]; then
             echo "buddy isn't installed properly: run the install line again." >&2
             exit 1
@@ -96,9 +96,15 @@ case ${1:-} in
             clear-chats) mapped=clear ;;
             export-chats) mapped=export ;;
             settings) mapped=settings ;;
+            models) mapped=models ;;
+            upgrade) mapped=upgrade ;;
+            version) mapped=version ;;
         esac
         shift
         exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" "$mapped" "$@" ;;
+    --tray)
+        echo 'buddy --tray is for Windows only. On Linux use buddy --phone to manage phone access.' >&2
+        exit 1 ;;
     --help|-h)
         echo 'buddy commands:'
         echo '  buddy                  open buddy (first run starts setup)'
@@ -111,6 +117,9 @@ case ${1:-} in
         echo '  buddy --settings       change chat history and phone-at-login'
         echo '  buddy --setup          change provider, key, freedom or search key'
         echo '  buddy --doctor         check buddy is healthy'
+        echo '  buddy --models         list models with free options first'
+        echo '  buddy --upgrade        show the easiest next paid/free option'
+        echo '  buddy --version        show version and check for updates'
         echo '  buddy --help           show this list'
         echo ''
         echo 'buddy is provided as-is, with no warranty or liability; you are fully responsible for your use of it and your AI models.'

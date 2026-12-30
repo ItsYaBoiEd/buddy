@@ -46,6 +46,17 @@ function Read-BuddySettings([string]$Root) {
     return $settings
 }
 
+function Get-BuddyModelLabel([string]$BaseUrl) {
+    if ($BaseUrl -match '(?i)openrouter\.ai') { return 'Fast & free - auto-picks a free OpenRouter model' }
+    if ($BaseUrl -match '(?i)dl\.new') { return 'Free DeepSeek - 10M tokens/week, no card' }
+    if ($BaseUrl -match '(?i)generativelanguage\.googleapis\.com') { return 'Better reasoning - Gemini free tier' }
+    if ($BaseUrl -match '(?i)api\.groq\.com') { return 'Very fast - Groq free plan' }
+    if ($BaseUrl -match '(?i)requesty\.ai') { return 'Free models - 200 requests/day' }
+    if ($BaseUrl -match '(?i)kado\.so') { return '25M invite tokens - ad-supported' }
+    if ($BaseUrl -match '(?i)refuseless\.com') { return 'Paid - cheap per use' }
+    return 'Custom provider'
+}
+
 function Save-BuddySettings([string]$Root, $Settings) {
     $path = Get-BuddySettingsPath $Root
     $dir = [IO.Path]::GetDirectoryName($path)
@@ -137,6 +148,72 @@ function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
     } elseif ($Stage -eq 'after' -and $retention -eq 'close') {
         $sessions = Get-BuddySessions $Root
         $null = Clear-BuddySessions $Root $sessions
+    }
+}
+
+function Get-BuddyLocalVersion([string]$Root) {
+    $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
+    if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
+    return '0.12.0'
+}
+
+function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {
+    if ($env:BUDDY_DISABLE_UPDATE_CHECK) { return '' }
+    $cacheFile = [IO.Path]::Combine($Root, 'home', 'update-check.json')
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if (-not $Force -and [IO.File]::Exists($cacheFile)) {
+        try {
+            $cache = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cacheFile))
+            if ($cache.latest -and ([long]$cache.checked -gt ($now - 86400))) { return [string]$cache.latest }
+        } catch {}
+    }
+    $latest = ''
+    try {
+        $headers = @{ 'User-Agent' = 'buddy-update-check' }
+        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/ItsYaBoiEd/buddy/releases/latest' -Headers $headers -TimeoutSec 4
+        if ($release.tag_name) { $latest = ([string]$release.tag_name).TrimStart('v') }
+    } catch { return '' }
+    if ($latest) {
+        try {
+            $dir = [IO.Path]::GetDirectoryName($cacheFile)
+            if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+            [IO.File]::WriteAllText($cacheFile, (ConvertTo-Json @{ checked = $now; latest = $latest }))
+        } catch {}
+    }
+    return $latest
+}
+
+function Compare-BuddyVersions([string]$A, [string]$B) {
+    try { return ([version]$A).CompareTo([version]$B) } catch { return 0 }
+}
+
+function Get-BuddyUpdateNotice([string]$Root) {
+    if ($env:BUDDY_TEST_CAPTURE -or $env:BUDDY_DISABLE_UPDATE_CHECK) { return '' }
+    $local = Get-BuddyLocalVersion $Root
+    $latest = Get-BuddyLatestVersion $Root
+    if ($latest -and (Compare-BuddyVersions $latest $local) -gt 0) {
+        return "A newer buddy is available (v$latest; you have v$local). Run the install line again to update; chats and settings are kept."
+    }
+    return ''
+}
+
+function Set-BuddyTrayAutostart([string]$Root, [bool]$Enabled) {
+    if ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1') { return }
+    $startup = $env:BUDDY_TEST_STARTUP_DIR
+    if (-not $startup) { $startup = [Environment]::GetFolderPath('Startup') }
+    if (-not $startup) { return }
+    $link = [IO.Path]::Combine($startup, 'buddy tray.lnk')
+    if ($Enabled) {
+        if (-not [IO.Directory]::Exists($startup)) { $null = [IO.Directory]::CreateDirectory($startup) }
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($link)
+        $shortcut.TargetPath = [IO.Path]::Combine($env:SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + [IO.Path]::Combine($Root, 'app', 'tray.ps1') + '"'
+        $shortcut.WorkingDirectory = [IO.Path]::Combine($Root, 'app')
+        $shortcut.Description = 'buddy tray status'
+        $shortcut.Save()
+    } elseif ([IO.File]::Exists($link)) {
+        [IO.File]::Delete($link)
     }
 }
 

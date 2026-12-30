@@ -7,9 +7,25 @@ function isRateLimit(status, message) {
 export default {
   id: "buddy-ratelimit",
   async setup(ctx) {
+    const warned = new Set()
     await ctx.session.hook("http.response", async (event) => {
       try {
-        if (event.response?.status !== 429) return
+        const status = event.response?.status
+        if (status >= 200 && status < 300 && event.sessionID) {
+          const rawRemaining = event.response.headers.get("x-ratelimit-remaining-requests") ?? event.response.headers.get("x-ratelimit-remaining")
+          const remaining = rawRemaining == null ? NaN : Number(rawRemaining)
+          if (Number.isFinite(remaining) && remaining <= 5 && !warned.has(event.sessionID)) {
+            warned.add(event.sessionID)
+            try {
+              await ctx.session.synthetic({
+                sessionID: event.sessionID,
+                text: "Heads up: you're close to the free limit. Type /models to switch to another free model, or run buddy --setup to add another key.",
+              })
+            } catch {}
+          }
+          return
+        }
+        if (status !== 429) return
         const headers = new Headers(event.response.headers)
         headers.set("content-type", "application/json")
         headers.delete("content-length")

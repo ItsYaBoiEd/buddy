@@ -33,6 +33,10 @@ if /i "%~1"=="--clear-chats" goto clearchats
 if /i "%~1"=="--export-chats" goto exportchats
 if /i "%~1"=="--settings" goto settings
 if /i "%~1"=="--doctor" goto doctor
+if /i "%~1"=="--models" goto models
+if /i "%~1"=="--upgrade" goto upgrade
+if /i "%~1"=="--version" goto version
+if /i "%~1"=="--tray" goto tray
 if /i "%~1"=="--setup" goto setup
 if exist "%XDG_CONFIG_HOME%\opencode\opencode.json" goto launch
 :setup
@@ -61,6 +65,18 @@ exit /b %errorlevel%
 :doctor
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0doctor.ps1"
 exit /b %errorlevel%
+:models
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" models
+exit /b %errorlevel%
+:upgrade
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" upgrade
+exit /b %errorlevel%
+:version
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" version
+exit /b %errorlevel%
+:tray
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0tray.ps1" %2
+exit /b %errorlevel%
 :help
 echo buddy commands:
 echo   buddy                  open buddy (first run starts setup)
@@ -73,6 +89,10 @@ echo   buddy --export-chats   export sanitized chat copies
 echo   buddy --settings       change chat history and phone-at-login
 echo   buddy --setup          change provider, key, freedom or search key
 echo   buddy --doctor         check buddy is healthy
+echo   buddy --models         list models with free options first
+echo   buddy --upgrade        show the easiest next paid/free option
+echo   buddy --version        show version and check for updates
+echo   buddy --tray [on^|off] phone status tray icon (Windows)
 echo   buddy --help           show this list
 echo.
 echo buddy is provided as-is, with no warranty or liability; you are fully responsible for your use of it and your AI models.

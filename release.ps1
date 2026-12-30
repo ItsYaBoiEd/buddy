@@ -71,6 +71,7 @@ try {
     foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
         Copy-Item -LiteralPath (Join-Path $payload $name) -Destination (Join-Path $payload 'app') -Force
     }
+    [IO.File]::WriteAllText((Join-Path $payload 'app\version.txt'), $Version + "`n", [Text.UTF8Encoding]::new($false))
     $buddyName = "buddy-$Version.zip"
     $buddyZip = Join-Path $output $buddyName
     # CreateFromDirectory can cache Windows-only separators for the entire PowerShell session.

@@ -2,13 +2,14 @@ $ErrorActionPreference = 'Stop'
 $fixtures = Join-Path $PSScriptRoot 'fixtures'
 $app = Join-Path (Split-Path $PSScriptRoot -Parent) 'app'
 . (Join-Path $app 'secrets.ps1')
+. (Join-Path $app 'chatstore.ps1')
 $scratch = [IO.Path]::GetFullPath((Join-Path $fixtures '.scratch'))
 $temp = Join-Path $scratch ('buddy tests ' + [guid]::NewGuid().ToString('N'))
 $utf8 = New-Object Text.UTF8Encoding($false)
 $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
 $cleared = @('OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME', 'OPENCODE_PASSWORD', 'OPENCODE_SERVER', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_SERVER_NEW')
 $snapshot = @{}
-foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT', 'BUDDY_TEST_STARTUP_DIR')) {
+foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT', 'BUDDY_TEST_STARTUP_DIR', 'BUDDY_DISABLE_UPDATE_CHECK', 'BUDDY_NO_WELCOME')) {
     $snapshot[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $listener = $null
@@ -30,7 +31,7 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'doctor.ps1', 'chatstore.ps1', 'secrets.ps1', 'launch.ps1', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'doctor.ps1', 'chatstore.ps1', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
@@ -595,6 +596,38 @@ try {
     $privacyText = $out -join "`n"
     Assert ($privacyText.Contains('AI key: Stored in Windows Credential Manager') -and $privacyText.Contains('Chat history: clear chats older than 7 days automatically') -and $privacyText.Contains('Phone buddy: Off') -and -not $privacyText.Contains('privacy-test-key')) 'privacy summary explains storage without printing the key'
 
+    $out = & (Join-Path $install 'buddy.cmd') --models
+    Assert-Exit $LASTEXITCODE 0 $out 'models command'
+    $modelsText = $out -join "`n"
+    Assert ($modelsText.Contains('Models for buddy - free options first:') -and $modelsText.Contains('  Custom provider - Local preset') -and $modelsText.Contains('* Fast & free - auto-picks a free OpenRouter model - OpenRouter (openrouter/free)') -and $modelsText.Contains('Current: OpenRouter - model openrouter/free') -and $modelsText.Contains('Switch inside buddy with /models')) '--models lists free-first labels and marks the current provider'
+
+    $out = & (Join-Path $install 'buddy.cmd') --upgrade
+    Assert-Exit $LASTEXITCODE 0 $out 'upgrade command'
+    $upgradeText = $out -join "`n"
+    Assert ($upgradeText.Contains('Want more requests or a stronger model?') -and $upgradeText.Contains('Add another free provider') -and $upgradeText.Contains('Refuseless (cheap per use)') -and $upgradeText.Contains('OpenRouter - openrouter/free')) '--upgrade shows the free and cheapest paid next steps'
+
+    $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
+    $out = & (Join-Path $install 'buddy.cmd') --version
+    Assert-Exit $LASTEXITCODE 0 $out 'version command'
+    $versionText = $out -join "`n"
+    Assert ($versionText.Contains('buddy 0.12.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    $env:BUDDY_DISABLE_UPDATE_CHECK = $null
+    $savedCapture = $env:BUDDY_TEST_CAPTURE
+    try {
+        $env:BUDDY_TEST_CAPTURE = $null
+        $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
+        [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
+        $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.12.0')) 'cached newer release produces the launch update notice'
+        [IO.File]::Delete($updateCache)
+        $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
+        Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
+        $env:BUDDY_DISABLE_UPDATE_CHECK = $null
+    } finally {
+        $env:BUDDY_TEST_CAPTURE = $savedCapture
+        $env:BUDDY_DISABLE_UPDATE_CHECK = $null
+    }
+
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $oldSession = (@{ id = 'ses_old'; title = 'Old'; updated = $now - 40 * 86400000; created = $now - 40 * 86400000 } | ConvertTo-Json -Compress)
     $newSession = (@{ id = 'ses_new'; title = 'New'; updated = $now; created = $now } | ConvertTo-Json -Compress)
@@ -657,8 +690,41 @@ try {
 
     $help = & (Join-Path $install 'buddy.cmd') --help
     Assert-Exit $LASTEXITCODE 0 $help 'help'
-    Assert (($help -join "`n").Contains('--clear-chats') -and ($help -join "`n").Contains('--doctor') -and ($help -join "`n").Contains('provided as-is, with no warranty or liability')) 'help lists the commands and the no-liability notice'
+    $helpText = $help -join "`n"
+    Assert ($helpText.Contains('--clear-chats') -and $helpText.Contains('--doctor') -and $helpText.Contains('--models') -and $helpText.Contains('--upgrade') -and $helpText.Contains('--version') -and $helpText.Contains('--tray [on|off]') -and $helpText.Contains('provided as-is, with no warranty or liability')) 'help lists the commands and the no-liability notice'
     Write-Output 'PASS privacy summary, clear chats, retention on launch, settings/autostart, doctor and help.'
+
+    $trayOut = & (Join-Path $install 'buddy.cmd') --tray status
+    Assert-Exit $LASTEXITCODE 0 $trayOut 'tray status offline'
+    Assert (($trayOut -join "`n").Contains('Phone offline - click for new link')) 'tray reports phone offline without a phone marker'
+    $trayListener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $trayListener.Start()
+    $trayPort = $trayListener.LocalEndpoint.Port
+    try {
+        [IO.File]::WriteAllText((Join-Path $env:BUDDY_HOME 'home\phone.json'), '{"on":true}', $utf8)
+        $stateDir = Join-Path $env:BUDDY_HOME 'home\state\opencode'
+        $null = [IO.Directory]::CreateDirectory($stateDir)
+        [IO.File]::WriteAllText((Join-Path $stateDir 'service.json'), (ConvertTo-Json @{ url = "http://127.0.0.1:$trayPort"; pid = 1234 }), $utf8)
+        $trayOut = & (Join-Path $install 'buddy.cmd') --tray status
+        Assert-Exit $LASTEXITCODE 0 $trayOut 'tray status online'
+        Assert (($trayOut -join "`n").Contains('Phone buddy is on - click for a new link')) 'tray reports phone on when the service port accepts connections'
+    } finally {
+        $trayListener.Stop()
+    }
+    $trayOut = & (Join-Path $install 'buddy.cmd') --tray status
+    Assert-Exit $LASTEXITCODE 0 $trayOut 'tray status after service stops'
+    Assert (($trayOut -join "`n").Contains('Phone offline - click for new link')) 'tray reports phone offline when the service port is closed'
+    [IO.File]::Delete((Join-Path $env:BUDDY_HOME 'home\phone.json'))
+    $env:BUDDY_TEST_STARTUP_DIR = Join-Path $temp 'tray startup'
+    $trayOut = & (Join-Path $install 'buddy.cmd') --tray on
+    Assert-Exit $LASTEXITCODE 0 $trayOut 'tray on'
+    $trayLink = Join-Path $env:BUDDY_TEST_STARTUP_DIR 'buddy tray.lnk'
+    Assert ([IO.File]::Exists($trayLink)) 'tray on creates the sign-in shortcut'
+    $trayOut = & (Join-Path $install 'buddy.cmd') --tray off
+    Assert-Exit $LASTEXITCODE 0 $trayOut 'tray off'
+    Assert (-not [IO.File]::Exists($trayLink)) 'tray off removes the sign-in shortcut'
+    $env:BUDDY_TEST_STARTUP_DIR = $null
+    Write-Output 'PASS tray status reports phone on/off from the service port and tray on/off manages the sign-in shortcut.'
 
     $shortcutDir = Join-Path $temp 'shortcuts'
     $null = [IO.Directory]::CreateDirectory($shortcutDir)

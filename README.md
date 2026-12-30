@@ -22,7 +22,7 @@ accept this. See [LICENSE](LICENSE) for the full licence text.
    irm https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.ps1 | iex
    ```
 
-3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone. Type anything in buddy to start, or `/models` to switch models.
+3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type anything in buddy. `/models` switches models.
 4. Install the **OpenCode** app on your phone, then scan the QR code (or open the link on your phone). It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
 
 No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
@@ -112,12 +112,16 @@ Type anything in buddy to start. If you're not sure what to ask, try one of thes
 - "Search for free AI tools for students and compare the top three"
 - "Explain what this folder contains and suggest a simple cleanup"
 
-Type `/help` or `/start` for ideas, or `/models` to switch models at any time. If a free tier runs out, buddy shows a
-plain message: wait a bit, or add another provider or paid key with `--setup`. The **Phone buddy** icon on your desktop
-gives a new phone link whenever you need one — click it anytime. Your first launch shows a one-time welcome screen with
-the same reminders. Your chats stay in your buddy folder on this computer; the AI provider sees the messages you send,
-and buddy never sends them anywhere else. Having trouble? Ask in the DevHub Discord — a direct line to buddy's maker:
-https://discord.gg/3uSVKsGfNF
+Your first launch opens a one-time **welcome window** with four clickable starters (summarize a page, write an email,
+explain something, search free AI tools). Pick one and it is sent to buddy for you; close the window to start with your
+own words.
+
+Type `/help` or `/start` for ideas, or `/models` to switch models at any time. If you get close to a free provider's
+limit, buddy shows a heads-up so you can switch with `/models` or add another key with `--setup` before it runs out. If
+a free tier does run out, buddy shows a plain message: wait a bit, or add another provider or paid key with `--setup`.
+The **Phone buddy** icon on your desktop gives a new phone link whenever you need one — click it anytime. Your chats
+stay in your buddy folder on this computer; the AI provider sees the messages you send, and buddy never sends them
+anywhere else. Having trouble? Ask in the DevHub Discord — a direct line to buddy's maker: https://discord.gg/3uSVKsGfNF
 
 ## Everyday commands
 
@@ -131,6 +135,10 @@ server):
 | `buddy --export-chats` | Save sanitized JSON copies of your chats to the `exports` folder. |
 | `buddy --settings` | Change chat-history retention, phone-at-login or setup style (Beginner/Advanced). |
 | `buddy --doctor` | Quick check: runtime, setup, key, disk space, phone state, with a help link. |
+| `buddy --models` | List the provider presets with free options first, and mark the one you are using. |
+| `buddy --upgrade` | Show the easiest next step when free limits are not enough (another free provider, the cheapest paid preset, or Other). |
+| `buddy --version` | Show your buddy version and check GitHub for a newer release. |
+| `buddy --tray` | Windows: start a phone-status tray icon (click it for a new phone link). `--tray on` adds it at sign in; `--tray off` removes it. |
 | `buddy --phone` | Pair a phone or get a new one-time QR/link; `--phone start` starts the service quietly; `--phone off` turns it off. |
 | `buddy --setup` | Change provider, key, freedom level or search key (your saved choices are the defaults). |
 | `buddy --help` | Show the command list. |
@@ -142,7 +150,13 @@ This repo is only the baseline. Take these and adapt them to your own setup:
 - **Always available at home:** keep your PC awake and start Phone buddy when you sign in. For example, a Task Scheduler
   task at logon that runs `"%LOCALAPPDATA%\buddy\app\buddy.cmd" --phone start` brings the shared service back without
   printing a new link. (Run it once by hand with `--phone` first to pair your phone.)
+- **Phone status in the tray:** `buddy --tray on` puts a small tray icon by your clock that shows whether the phone
+  service is on. Click it for a new phone link, or right-click for Open buddy, Privacy and Exit. `buddy --tray off`
+  removes it again.
 - **Always on, anywhere:** put buddy on a small always-on Linux server (below) so it works when your PC is off.
+- **Updates and version:** `buddy --version` compares your copy with the latest GitHub release, and buddy prints a
+  short note at launch when a newer version exists (checked once a day, then cached in your buddy folder). Run the
+  install line again to update; chats and settings are kept.
 - **Shape buddy's rules:** add your own preferences, research habits and project notes to
   `%LOCALAPPDATA%\buddy\home\config\opencode\AGENTS.md` (setup creates it once and leaves it alone). The freedom
   levels live in `app\profile\levels\`.
