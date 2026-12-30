@@ -1,4 +1,4 @@
 {
-  "plugins": ["./search"],
+  "plugins": ["./search", "./ratelimit"],
   "websearch": { "provider": "keenable-first" }
 }

@@ -17,10 +17,7 @@ Report-Check 'buddy runtime is installed' ([IO.File]::Exists($exe)) 'Run the ins
 Report-Check 'buddy setup is saved' ([IO.File]::Exists([IO.Path]::Combine($configDir, 'opencode.json'))) 'Run buddy --setup.'
 $hasKey = $false
 if (Test-BuddyDpapi) {
-    try { $hasKey = [bool](Read-BuddySecret ([IO.Path]::Combine($configDir, 'key.dpapi'))) } catch { $hasKey = $false }
-    if (-not $hasKey -and [IO.File]::Exists([IO.Path]::Combine($configDir, 'key.txt'))) {
-        $hasKey = -not [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText([IO.Path]::Combine($configDir, 'key.txt')))
-    }
+    try { $hasKey = [bool](Read-BuddyStoredKey $configDir 'provider') } catch { $hasKey = $false }
 } else {
     $keyFile = [IO.Path]::Combine($configDir, 'key.txt')
     if ([IO.File]::Exists($keyFile)) { $hasKey = -not [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($keyFile)) }

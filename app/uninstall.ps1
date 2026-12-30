@@ -83,6 +83,12 @@ try {
         $answer = Read-Host "Keep your chats, settings and the files in buddy's folder ($work)? (Y/n)"
         $EraseChats = $answer.Trim() -in 'n', 'no'
     }
+    if ($EraseChats -and $PSScriptRoot -ine $tempDir) {
+        try {
+            . (Join-Path $PSScriptRoot 'secrets.ps1')
+            Remove-BuddyCredentials $root
+        } catch {}
+    }
     if ($PSScriptRoot -ine $tempDir) {
         $null = [IO.Directory]::CreateDirectory($tempDir)
         $copy = Join-Path $tempDir ("uninstall-" + [guid]::NewGuid().ToString('N') + '.ps1')

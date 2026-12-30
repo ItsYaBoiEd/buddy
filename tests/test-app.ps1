@@ -1,13 +1,14 @@
 $ErrorActionPreference = 'Stop'
 $fixtures = Join-Path $PSScriptRoot 'fixtures'
 $app = Join-Path (Split-Path $PSScriptRoot -Parent) 'app'
+. (Join-Path $app 'secrets.ps1')
 $scratch = [IO.Path]::GetFullPath((Join-Path $fixtures '.scratch'))
 $temp = Join-Path $scratch ('buddy tests ' + [guid]::NewGuid().ToString('N'))
 $utf8 = New-Object Text.UTF8Encoding($false)
 $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
 $cleared = @('OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME', 'OPENCODE_PASSWORD', 'OPENCODE_SERVER', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_SERVER_NEW')
 $snapshot = @{}
-foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT')) {
+foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT', 'BUDDY_TEST_STARTUP_DIR')) {
     $snapshot[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $listener = $null
@@ -69,16 +70,16 @@ function Check-SkipSetup {
     # Use the real shipped presets so the beginner recommendation and Skip index match a clean install.
     Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
     $offset = $requests.Count
-    $out = Invoke-Prompts @('9', '', '', '', '')
+    $out = Invoke-Prompts @('2', '9', '', '', '', '')
     Assert-Exit $LASTEXITCODE 0 $out 'skip setup'
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
     $configDir = Join-Path $homeDir 'config\opencode'
     $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
-    Assert ($settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.baseURL -ceq 'https://openrouter.ai/api/v1' -and $settings.model -ceq 'openrouter/free' -and $settings.level -ceq 'ask' -and $settings.retention -ceq 'keep' -and $settings.phoneAutostart -is [bool] -and -not $settings.phoneAutostart) 'skip setup saves starter settings and privacy defaults'
+    Assert ($settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.baseURL -ceq 'https://openrouter.ai/api/v1' -and $settings.model -ceq 'openrouter/free' -and $settings.level -ceq 'ask' -and $settings.retention -ceq 'keep' -and $settings.phoneAutostart -is [bool] -and -not $settings.phoneAutostart -and $settings.beginnerMode -eq $false) 'skip setup saves starter settings and privacy defaults'
     $skipConfig = Read-Json (Join-Path $configDir 'opencode.json')
     Assert ($skipConfig.providers.buddy.settings.apiKey -ceq '{env:BUDDY_API_KEY}') 'skip config reads the key from the launch environment'
     Assert ([IO.File]::Exists((Join-Path $configDir 'opencode.json'))) 'skip writes opencode.json'
-    Assert (-not [IO.File]::Exists((Join-Path $configDir 'key.dpapi')) -and -not [IO.File]::Exists((Join-Path $configDir 'key.txt'))) 'skip saves no key file'
+    Assert (-not [IO.File]::Exists((Join-Path $configDir 'key.dpapi')) -and -not [IO.File]::Exists((Join-Path $configDir 'key.txt')) -and -not (Read-BuddyCredential $configDir 'provider')) 'skip saves no key anywhere'
     Assert ($requests.Count -eq $offset) 'skip makes no provider request'
     $text = $out -join "`n"
     Assert ($text.Contains('NOTICE: buddy is provided as-is, with no warranty and no liability. You are fully responsible for what you do with it, your AI models, prompts, inputs, outputs and anything else; the author accepts no responsibility (see README and LICENSE). By continuing, you accept this.')) 'setup prints the no-liability notice'
@@ -89,6 +90,25 @@ function Check-SkipSetup {
     Assert ($text.Contains('Chat history is saved on this computer so you can come back to it.') -and $text.Contains('Start Phone buddy automatically when you sign in to Windows?')) 'setup asks about history retention and phone at login'
     Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
     Write-Output 'PASS skip for now writes starter config without contacting a provider and prints the beginner guidance.'
+}
+
+function Check-BeginnerMode {
+    $install = Install-App 'beginner mode'
+    Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
+    $out = Invoke-Prompts @('1', '3', '1', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'beginner mode setup'
+    $text = $out -join "`n"
+    Assert ($text.Contains('Setup style:') -and $text.Contains('1 Beginner (recommended) - simple choices, free providers first')) 'setup asks for beginner or advanced style'
+    Assert ($text.Contains('1 OpenRouter (free models, no card)') -and $text.Contains('2 dl.new (free DeepSeek') -and $text.Contains('3 Skip for now')) 'beginner mode shows only the starter providers and Skip'
+    Assert (-not $text.Contains('Other (any OpenAI-compatible service)') -and -not $text.Contains('Refuseless')) 'beginner mode hides custom and paid providers'
+    Assert ($text.Contains('1  Chat and search') -and $text.Contains('2  Ask first (the default)') -and -not $text.Contains('Full freedom')) 'beginner mode hides full freedom'
+    Assert (-not $text.Contains('Start Phone buddy automatically') -and -not $text.Contains('Web search uses Keenable')) 'beginner mode hides phone-at-login and search-key prompts'
+    $homeDir = Join-Path $env:BUDDY_HOME 'home'
+    $configDir = Join-Path $homeDir 'config\opencode'
+    $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
+    Assert ($settings.beginnerMode -eq $true -and $settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.level -ceq 'chat' -and $settings.retention -ceq 'keep') 'beginner mode saves its choices'
+    Assert ([IO.File]::Exists((Join-Path $configDir 'commands\help.md')) -and [IO.File]::Exists((Join-Path $configDir 'commands\start.md'))) 'setup installs /help and /start commands'
+    Write-Output 'PASS beginner mode hides advanced providers, full freedom and extra key prompts while defaulting to free starters.'
 }
 
 function Check-ServerSetup([string]$Shell = 'pwsh') {
@@ -208,7 +228,7 @@ function Check-KeenableSetup {
     $position = [array]::IndexOf($out, $prompt)
     $levelPosition = [array]::IndexOf($out, 'PROMPT Freedom level [2]')
     Assert ($levelPosition -ge 0 -and $position -gt $levelPosition -and $out[$position + 1] -ceq 'HIDDEN INPUT') 'masked Keenable prompt after freedom level'
-    Assert (-not [IO.File]::Exists($installed)) 'skipping on first setup leaves search keyless'
+    Assert (-not (Read-BuddyCredential $config 'keenable')) 'skipping on first setup leaves search keyless'
 
     $out = Invoke-Prompts @('', '', '', '', '', '', $invalid, $valid, '1')
     Assert (-not ($out -join ' ').Contains($valid) -and -not ($out -join ' ').Contains($invalid)) 'search key input stays out of console output'
@@ -217,38 +237,38 @@ function Check-KeenableSetup {
     $masked = @($prompt, 'HIDDEN INPUT') -join "`n"
     Assert ($position -ge 2 -and ($out[($position - 2)..($position - 1)] -join "`n") -ceq $masked -and
         ($out[($position + 1)..($position + 2)] -join "`n") -ceq $masked) 'bad search key explains the prefix and repeats the masked prompt'
-    Assert ([IO.File]::Exists($installed) -and (Unprotect-TestValue $installed) -ceq $valid) 'pasted search key is installed protected'
+    Assert ((Read-BuddyCredential $config 'keenable') -ceq $valid) 'pasted search key is stored in Windows Credential Manager'
 
-    $previous = [IO.File]::ReadAllBytes($installed)
+    $previous = Read-BuddyCredential $config 'keenable'
     $out = Invoke-Prompts @('', '', '', '', '', '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'skip with an installed search key'
-    Assert ($out -ccontains $prompt -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($installed)) -ceq [Convert]::ToBase64String($previous)) 'skipping preserves the installed search key byte for byte'
+    Assert ($out -ccontains $prompt -and (Read-BuddyCredential $config 'keenable') -ceq $previous) 'skipping preserves the installed search key'
     $out = Invoke-Prompts @('', '', '', '', '', '', 'clear', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'clear search key interactively'
-    Assert (-not [IO.File]::Exists($installed)) 'clear removes the installed search key'
+    Assert (-not (Read-BuddyCredential $config 'keenable')) 'clear removes the installed search key'
 
     [IO.File]::WriteAllText($file, $valid + [Environment]::NewLine, $utf8)
     $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -KeenableKeyFile $file
     Assert (-not ($out -join ' ').Contains($valid)) 'scripted setup keeps the search key out of output'
     Assert-Exit $LASTEXITCODE 0 $out 'scripted search key file'
-    Assert ([IO.File]::Exists($installed) -and (Unprotect-TestValue $installed) -ceq $valid) 'scripted setup installs the key without the input file newline'
+    Assert ((Read-BuddyCredential $config 'keenable') -ceq $valid) 'scripted setup installs the key without the input file newline'
     [IO.File]::WriteAllText($file, $invalid, $utf8)
     $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -KeenableKeyFile $file
     Assert (-not ($out -join ' ').Contains($invalid)) 'invalid search key stays out of output'
     Assert-Exit $LASTEXITCODE 1 $out 'invalid scripted search key'
-    Assert ($out -ccontains $retry -and (Unprotect-TestValue $installed) -ceq $valid) 'invalid key file reports the prefix error and preserves the installed key'
+    Assert ($out -ccontains $retry -and (Read-BuddyCredential $config 'keenable') -ceq $valid) 'invalid key file reports the prefix error and preserves the installed key'
     $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -ClearKeenableKey
     Assert-Exit $LASTEXITCODE 0 $out 'scripted clear'
-    Assert (-not [IO.File]::Exists($installed)) 'scripted clear removes the installed search key'
+    Assert (-not (Read-BuddyCredential $config 'keenable')) 'scripted clear removes the installed search key'
 
     $active = Join-Path $config 'opencode.json'
     [IO.File]::WriteAllText($active, '{}')
-    $null = [IO.Directory]::CreateDirectory("$installed.tmp")
+    $null = [IO.Directory]::CreateDirectory("$active.tmp")
     [IO.File]::WriteAllText($file, $valid, $utf8)
     $out = & powershell.exe -NonInteractive @psArgs $setup @argsForSetup -KeenableKeyFile $file
-    Assert-Exit $LASTEXITCODE 1 $out 'obstructed search key temporary file'
-    Assert ([IO.File]::ReadAllText($active) -ceq '{}' -and -not [IO.File]::Exists($installed)) 'failed search key save leaves opencode.json in place'
-    Write-Output 'PASS Keenable setup accepts, skips, retries and clears masked keys (Windows DPAPI), handles scripted switches and saves the key before opencode.json.'
+    Assert-Exit $LASTEXITCODE 1 $out 'obstructed opencode.json temporary file'
+    Assert ([IO.File]::ReadAllText($active) -ceq '{}') 'failed save leaves opencode.json in place'
+    Write-Output 'PASS Keenable setup accepts, skips, retries and clears masked keys (Windows Credential Manager), handles scripted switches and saves the key before opencode.json.'
 }
 
 function Read-Json([string]$Path) {
@@ -496,8 +516,8 @@ try {
     $env:ERRORLEVEL = '0'
     $legacy = Join-Path $env:BUDDY_HOME 'home\config\opencode\opencode.json'
     [IO.File]::WriteAllText($legacy, '{"websearch":{"provider":"tavily"}}', $utf8)
-    Protect-TestValue (Join-Path $env:BUDDY_HOME 'home\config\opencode\key.dpapi') 'dpapi-provider-key'
-    Protect-TestValue (Join-Path $env:BUDDY_HOME 'home\config\opencode\keenable-key.dpapi') 'keen_dpapi_test'
+    Set-BuddyCredential (Join-Path $env:BUDDY_HOME 'home\config\opencode') 'provider' 'dpapi-provider-key'
+    Set-BuddyCredential (Join-Path $env:BUDDY_HOME 'home\config\opencode') 'keenable' 'keen_dpapi_test'
     [IO.File]::WriteAllLines($env:BUDDY_TEST_SESSIONS, @('History', "ses_example`tGreeting"), $utf8)
     $out = & $launcher
     Assert-Exit $LASTEXITCODE 17 $out 'configured launch with inherited ERRORLEVEL'
@@ -567,13 +587,13 @@ try {
     $privacyConfig = Join-Path $env:BUDDY_HOME 'home\config\opencode'
     $null = [IO.Directory]::CreateDirectory($privacyConfig)
     [IO.File]::WriteAllText((Join-Path $privacyConfig 'opencode.json'), '{}', $utf8)
-    Protect-TestValue (Join-Path $privacyConfig 'key.dpapi') 'privacy-test-key'
+    Set-BuddyCredential $privacyConfig 'provider' 'privacy-test-key'
     $privacySettings = Join-Path $env:BUDDY_HOME 'home\buddy-settings.json'
     [IO.File]::WriteAllText($privacySettings, '{"provider":"OpenRouter","baseURL":"https://openrouter.ai/api/v1","model":"openrouter/free","level":"ask","tools":true,"retention":"7","phoneAutostart":false}', $utf8)
     $out = & (Join-Path $install 'buddy.cmd') --privacy
     Assert-Exit $LASTEXITCODE 0 $out 'privacy summary'
     $privacyText = $out -join "`n"
-    Assert ($privacyText.Contains('AI key: Protected with Windows DPAPI') -and $privacyText.Contains('Chat history: clear chats older than 7 days automatically') -and $privacyText.Contains('Phone buddy: Off') -and -not $privacyText.Contains('privacy-test-key')) 'privacy summary explains storage without printing the key'
+    Assert ($privacyText.Contains('AI key: Stored in Windows Credential Manager') -and $privacyText.Contains('Chat history: clear chats older than 7 days automatically') -and $privacyText.Contains('Phone buddy: Off') -and -not $privacyText.Contains('privacy-test-key')) 'privacy summary explains storage without printing the key'
 
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $oldSession = (@{ id = 'ses_old'; title = 'Old'; updated = $now - 40 * 86400000; created = $now - 40 * 86400000 } | ConvertTo-Json -Compress)
@@ -604,16 +624,20 @@ try {
     $env:BUDDY_TEST_SESSIONS = $null
     $startupDir = Join-Path $temp 'startup'
     $env:BUDDY_TEST_STARTUP_DIR = $startupDir
-    [IO.File]::WriteAllText($answersFile, '["1","2","2","3"]', $utf8)
+    [IO.File]::WriteAllText($answersFile, '["1","2","2","4"]', $utf8)
     $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'privacy.ps1') $answersFile settings
     Assert-Exit $LASTEXITCODE 0 $out 'settings change retention and autostart'
     $settings = Read-Json $privacySettings
     $startupLink = Join-Path $startupDir 'Phone buddy at login.lnk'
     Assert ($settings.retention -ceq '7' -and $settings.phoneAutostart -eq $true -and [IO.File]::Exists($startupLink)) 'settings saves 7-day retention and creates the phone-at-login shortcut'
-    [IO.File]::WriteAllText($answersFile, '["2","3"]', $utf8)
+    [IO.File]::WriteAllText($answersFile, '["2","4"]', $utf8)
     $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'privacy.ps1') $answersFile settings
     Assert-Exit $LASTEXITCODE 0 $out 'settings turn autostart off'
     Assert (-not [IO.File]::Exists($startupLink) -and (Read-Json $privacySettings).phoneAutostart -eq $false) 'settings removes the phone-at-login shortcut when turned off'
+    [IO.File]::WriteAllText($answersFile, '["3","4"]', $utf8)
+    $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'privacy.ps1') $answersFile settings
+    Assert-Exit $LASTEXITCODE 0 $out 'settings toggle beginner mode'
+    Assert ((Read-Json $privacySettings).beginnerMode -eq $true) 'settings saves beginner mode'
     $env:BUDDY_TEST_STARTUP_DIR = $null
 
     [IO.File]::WriteAllText($privacySettings, (ConvertTo-Json @{ provider = 'OpenRouter'; baseURL = 'https://openrouter.ai/api/v1'; model = 'openrouter/free'; level = 'ask'; tools = $true; retention = '7'; phoneAutostart = $false }), $utf8)
@@ -713,6 +737,7 @@ try {
     Check-PresetLimits
     Check-KeenableSetup
     Check-SkipSetup
+    Check-BeginnerMode
     $install = Install-App 'setup'
     $setup = Join-Path $install 'setup.ps1'
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
@@ -769,10 +794,9 @@ try {
         Assert-Exit $LASTEXITCODE 0 $out "setup $level"
         Assert ($out -ccontains 'All set.') 'completion message'
         Check-Probes $offset $model
-        Assert ((Get-ChildItem -LiteralPath $homeDir -File -Recurse).Count -eq 5) 'five files written'
-        $protectedKey = Join-Path $config 'key.dpapi'
-        Assert ([IO.File]::Exists($protectedKey) -and -not [IO.File]::Exists((Join-Path $config 'key.txt'))) 'key is stored with Windows DPAPI and no plaintext key file remains'
-        Assert ((Unprotect-TestValue $protectedKey) -ceq $key) 'protected key decrypts to the provider key for this user'
+        Assert ((Get-ChildItem -LiteralPath $homeDir -File -Recurse).Count -eq 6) 'config files and /help /start commands written and no key file'
+        Assert (-not [IO.File]::Exists((Join-Path $config 'key.dpapi')) -and -not [IO.File]::Exists((Join-Path $config 'key.txt'))) 'no plaintext or DPAPI key file remains'
+        Assert ((Read-BuddyCredential $config 'provider') -ceq $key) 'provider key is stored in Windows Credential Manager'
         $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
         $provider = if ($extra.Count) { 'Local preset' } else { 'Other' }
         Assert ($settings.provider -ceq $provider -and $settings.baseURL -ceq "$url/" -and $settings.model -ceq $model -and $settings.level -ceq $level) 'saved settings'
@@ -840,7 +864,7 @@ try {
     Check-ProbeResponses @($ok, @{Status = 500}) 'plain tools' @($carryOn, 'All set.')
     Write-Output 'PASS setup retries: both probes, Retry-After seconds and cap, four-attempt limit, and tools status messages.'
 
-    foreach ($name in 'level.md', 'AGENTS.md', 'key.dpapi', 'buddy-settings.json', 'opencode.json') {
+    foreach ($name in 'level.md', 'AGENTS.md', 'buddy-settings.json', 'opencode.json') {
         $install = Install-App "interrupted $name"
         $homeDir = Join-Path $env:BUDDY_HOME 'home'
         $config = Join-Path $homeDir 'config\opencode'
@@ -853,7 +877,7 @@ try {
         Assert-Exit $LASTEXITCODE 1 $out "obstructed $name.tmp"
         Assert ([IO.File]::ReadAllText($active) -ceq '{}') "previous opencode.json survives obstructed $name.tmp"
     }
-    Write-Output 'PASS setup saves: each of the five temporary paths is required before replacing opencode.json.'
+    Write-Output 'PASS setup saves: each of the four temporary paths is required before replacing opencode.json.'
 
     $install = Install-App 'interactive'
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
@@ -927,6 +951,11 @@ try {
     foreach ($name in $snapshot.Keys) {
         [Environment]::SetEnvironmentVariable($name, $snapshot[$name], 'Process')
     }
+    try {
+        if ([IO.Directory]::Exists($temp)) {
+            Get-ChildItem -LiteralPath $temp -Directory -ErrorAction SilentlyContinue | ForEach-Object { Remove-BuddyCredentials $_.FullName }
+        }
+    } catch {}
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($temp)) -ieq $scratch -and [IO.Directory]::Exists($temp)) {
         Remove-Item -LiteralPath $temp -Recurse -Force
     }

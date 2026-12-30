@@ -333,6 +333,17 @@ try {
         $next = 'service'
     }
 
+    $hasStarterPresets = @($providers | Where-Object { $_.baseURL -match '(?i)openrouter\.ai|dl\.new' }).Count -ge 2
+    $beginnerMode = $false
+    if ($saved -and $saved.PSObject.Properties['beginnerMode']) {
+        $beginnerMode = [bool]$saved.beginnerMode
+    } elseif (-not $NonInteractive -and $hasStarterPresets) {
+        Write-Host 'Setup style:'
+        Write-Host '1 Beginner (recommended) - simple choices, free providers first'
+        Write-Host '2 Advanced - all providers, custom endpoints, every freedom level'
+        $beginnerMode = (Read-Choice 'Setup style' 2 1) -eq 1
+    }
+
     $toolsEnabled = $true
     $skipped = $false
     $starterPreset = $null
@@ -342,30 +353,43 @@ try {
             $default = 0
             $starterIndex = 0
             $deepseekIndex = 0
-            for ($i = 0; $i -lt $providers.Count; $i++) {
-                if ($providers[$i].baseURL -match '(?i)openrouter\.ai') { $starterIndex = $i + 1 }
-                if ($providers[$i].baseURL -match '(?i)dl\.new') { $deepseekIndex = $i + 1 }
+            $visible = @($providers)
+            if ($beginnerMode) {
+                $visible = @($providers | Where-Object { $_.baseURL -match '(?i)openrouter\.ai|dl\.new' })
+            }
+            for ($i = 0; $i -lt $visible.Count; $i++) {
+                if ($visible[$i].baseURL -match '(?i)openrouter\.ai') { $starterIndex = $i + 1 }
+                if ($visible[$i].baseURL -match '(?i)dl\.new') { $deepseekIndex = $i + 1 }
             }
             if ($starterIndex -and $deepseekIndex) {
                 Write-Host "New to this? Best for beginners: $starterIndex OpenRouter (free models, no card) or $deepseekIndex dl.new (free DeepSeek, no card). Both start free in under a minute."
             }
             Write-Host "Free tiers are limited: heavy use will hit limits. Check the provider page, or ask in the Discord (a direct line to buddy's maker) for current free options."
             Write-Host "Free options change fast. What's free right now: https://discord.gg/3uSVKsGfNF"
-            for ($i = 0; $i -lt $providers.Count; $i++) {
-                Write-Host "$($i + 1) $($providers[$i].name)"
-                if ($providers[$i].name -eq $Provider) { $default = $i + 1 }
+            for ($i = 0; $i -lt $visible.Count; $i++) {
+                Write-Host "$($i + 1) $($visible[$i].name)"
+                if ($visible[$i].name -eq $Provider) { $default = $i + 1 }
             }
-            $other = $providers.Count + 1
-            Write-Host "$other Other (any OpenAI-compatible service)"
-            $skip = $other + 1
+            $other = 0
+            if ($beginnerMode) {
+                $skip = $visible.Count + 1
+            } else {
+                $other = $visible.Count + 1
+                Write-Host "$other Other (any OpenAI-compatible service)"
+                $skip = $other + 1
+            }
             Write-Host "$skip Skip for now (I don't have a key yet - look around, add one later with buddy --setup)"
-            if ($Provider -and -not $default) { $default = $other }
-            elseif (-not $default -and $starterIndex) { $default = $starterIndex }
+            if ($beginnerMode) {
+                if (-not $default -and $starterIndex) { $default = $starterIndex }
+            } else {
+                if ($Provider -and -not $default) { $default = $other }
+                elseif (-not $default -and $starterIndex) { $default = $starterIndex }
+            }
             $choice = Read-Choice 'Service' $skip $default
             if ($choice -eq $skip) {
                 $skipped = $true
-                if ($starterIndex) { $starterPreset = $providers[$starterIndex - 1] }
-                elseif ($providers.Count -gt 0) { $starterPreset = $providers[0] }
+                if ($starterIndex) { $starterPreset = $visible[$starterIndex - 1] }
+                elseif ($visible.Count -gt 0) { $starterPreset = $visible[0] }
                 if ($starterPreset) {
                     $Provider = $starterPreset.name
                     $BaseUrl = $starterPreset.baseURL
@@ -379,11 +403,11 @@ try {
                 break
             }
             $preset = $null
-            if ($choice -eq $other) {
+            if (-not $beginnerMode -and $choice -eq $other) {
                 $Provider = 'Other'
                 $BaseUrl = Read-Value 'Base URL' $BaseUrl
             } else {
-                $preset = $providers[$choice - 1]
+                $preset = $visible[$choice - 1]
                 $Provider = $preset.name
                 $BaseUrl = $preset.baseURL
                 Write-Host $preset.keyPage
@@ -401,8 +425,7 @@ try {
             }
             if (-not $apiKey -and $saved -and $BaseUrl.TrimEnd('/') -ceq $saved.baseURL.TrimEnd('/')) {
                 if ($usesDpapi) {
-                    if ([IO.File]::Exists($protectedKey)) { $apiKey = Read-BuddySecret $protectedKey }
-                    elseif ([IO.File]::Exists($installedKey)) { $apiKey = [IO.File]::ReadAllText($installedKey) }
+                    $apiKey = Read-BuddyStoredKey $configDir 'provider'
                 } elseif ([IO.File]::Exists($installedKey)) {
                     $apiKey = [IO.File]::ReadAllText($installedKey)
                 }
@@ -467,10 +490,19 @@ try {
     $retention = if ($saved -and $saved.PSObject.Properties['retention'] -and $saved.retention) { [string]$saved.retention } else { 'keep' }
     $phoneAutostart = [bool]($saved -and $saved.PSObject.Properties['phoneAutostart'] -and $saved.phoneAutostart)
     if (-not $NonInteractive) {
-        Write-Host ((Get-LevelText (Join-Path $profileDir 'levels.txt')).TrimEnd([char[]]"`r`n"))
-        $default = [array]::IndexOf($levels, [string]$saved.level) + 1
-        if (-not $default) { $default = 2 }
-        $Level = $levels[(Read-Choice 'Freedom level' 3 $default) - 1]
+        $availableLevels = if ($beginnerMode) { @('chat', 'ask') } else { $levels }
+        if ($beginnerMode) {
+            Write-Host '1  Chat and search'
+            Write-Host '   buddy talks with you and looks things up on the web. It cannot open, change or run anything on this computer.'
+            Write-Host '2  Ask first (the default)'
+            Write-Host '   buddy can also work with files in its own folder and asks before anything outside it.'
+            Write-Host '(Other freedom levels are hidden in Beginner mode; change this later in buddy --settings.)'
+        } else {
+            Write-Host ((Get-LevelText (Join-Path $profileDir 'levels.txt')).TrimEnd([char[]]"`r`n"))
+        }
+        $default = [array]::IndexOf($availableLevels, [string]$saved.level) + 1
+        if (-not $default -or $default -gt $availableLevels.Count) { $default = 2 }
+        $Level = $availableLevels[(Read-Choice 'Freedom level' $availableLevels.Count $default) - 1]
         Write-Host 'Chat history is saved on this computer so you can come back to it. How long should buddy keep it?'
         Write-Host '1 keep chats until I clear them (default)'
         Write-Host '2 clear chats older than 7 days automatically'
@@ -478,7 +510,7 @@ try {
         Write-Host '4 clear chats every time buddy closes'
         $currentRetention = switch ($retention) { '7' { 2 } '30' { 3 } 'close' { 4 } default { 1 } }
         $retention = @('keep', '7', '30', 'close')[(Read-Choice 'Chat history' 4 $currentRetention) - 1]
-        if (-not $serverSetup) {
+        if (-not $serverSetup -and -not $beginnerMode) {
             Write-Host 'Start Phone buddy automatically when you sign in to Windows?'
             Write-Host '1 no, start it only when I open buddy or ask (default)'
             Write-Host '2 yes, restart it when I sign in'
@@ -499,7 +531,7 @@ try {
             if (-not $value.StartsWith('keen_', [StringComparison]::Ordinal)) { throw $invalidSearchKey }
             $value
         }
-    } elseif (-not $failure) {
+    } elseif (-not $failure -and -not $beginnerMode) {
         Read-KeenableKey
     }
     $levelFile = [IO.Path]::Combine($profileDir, 'levels', $Level)
@@ -536,7 +568,7 @@ try {
     if ($null -ne $matchedPreset.toolOutputBytes) {
         $config.tool_output = @{max_bytes = $matchedPreset.toolOutputBytes}
     }
-    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart}
+    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode}
     $null = [IO.Directory]::CreateDirectory($configDir)
     if ($serverSetup) {
         $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
@@ -549,7 +581,8 @@ try {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))
     }
     if ($usesDpapi) {
-        Write-BuddySecret $protectedKey $apiKey
+        Set-BuddyCredential $configDir 'provider' $apiKey
+        if ([IO.File]::Exists($protectedKey)) { [IO.File]::Delete($protectedKey) }
         if ([IO.File]::Exists($installedKey)) { [IO.File]::Delete($installedKey) }
     } else {
         Save-File $installedKey ($utf8.GetBytes($apiKey)) -Private
@@ -557,10 +590,12 @@ try {
     Save-File $settingsFile ($utf8.GetBytes((ConvertTo-Json $settings)))
     if ($usesDpapi) {
         if ($searchKey -ceq 'clear') {
+            Remove-BuddyCredential $configDir 'keenable'
             if ([IO.File]::Exists($protectedSearchKey)) { [IO.File]::Delete($protectedSearchKey) }
             if ([IO.File]::Exists($installedSearchKey)) { [IO.File]::Delete($installedSearchKey) }
         } elseif ($searchKey) {
-            Write-BuddySecret $protectedSearchKey $searchKey
+            Set-BuddyCredential $configDir 'keenable' $searchKey
+            if ([IO.File]::Exists($protectedSearchKey)) { [IO.File]::Delete($protectedSearchKey) }
             if ([IO.File]::Exists($installedSearchKey)) { [IO.File]::Delete($installedSearchKey) }
         }
     } elseif ($searchKey -ceq 'clear') {
@@ -568,6 +603,22 @@ try {
     } elseif ($searchKey) {
         Save-File $installedSearchKey ($utf8.GetBytes($searchKey)) -Private
     }
+    $commandsDir = [IO.Path]::Combine($configDir, 'commands')
+    if (-not [IO.Directory]::Exists($commandsDir)) { $null = [IO.Directory]::CreateDirectory($commandsDir) }
+    $helpText = @'
+---
+description: Show what buddy can do
+---
+Without using any tools, reply in plain, friendly language with six things the user can do with buddy right now: ask anything and research with web search; summarize or draft text and emails; work with files in buddy's work folder within the chosen freedom level; switch models with /models; get a new phone link from the Phone buddy desktop icon; and clear chats with buddy --clear-chats. Keep it under 10 lines and finish by asking what they would like to try.
+'@
+    $startText = @'
+---
+description: Get quick ideas to try
+---
+Without using any tools, welcome the user to buddy in one friendly sentence, then list three simple things they can try right now with example messages: summarizing a page, drafting an email, and searching for something useful. Keep it under 8 lines.
+'@
+    Save-File (Join-Path $commandsDir 'help.md') ($utf8.GetBytes($helpText))
+    Save-File (Join-Path $commandsDir 'start.md') ($utf8.GetBytes($startText))
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
     Set-BuddyPhoneAutostart $root $phoneAutostart
     Invoke-PhoneSetup

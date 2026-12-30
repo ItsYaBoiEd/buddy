@@ -45,18 +45,20 @@ function Show-PrivacySummary {
     $searchProtected = [IO.Path]::Combine($configDir, 'keenable-key.dpapi')
     $searchPlain = [IO.Path]::Combine($configDir, 'keenable-key.txt')
     if ($dpapi) {
-        if ([IO.File]::Exists($keyProtected)) { $keyState = 'Protected with Windows DPAPI (key.dpapi)' }
-        elseif ([IO.File]::Exists($keyPlain)) { $keyState = 'Plain key.txt - run buddy --setup to protect it' }
+        if (Read-BuddyCredential $configDir 'provider') { $keyState = 'Stored in Windows Credential Manager' }
+        elseif ([IO.File]::Exists($keyProtected) -or [IO.File]::Exists($keyPlain)) { $keyState = 'Saved in an older file; it moves to Windows Credential Manager on next launch or --setup' }
         else { $keyState = 'Not set (run buddy --setup)' }
-        if ([IO.File]::Exists($searchProtected)) { $searchState = 'Saved (protected with Windows DPAPI)' }
-        elseif ([IO.File]::Exists($searchPlain)) { $searchState = 'Plain keenable-key.txt - run buddy --setup to protect it' }
+        if (Read-BuddyCredential $configDir 'keenable') { $searchState = 'Stored in Windows Credential Manager' }
+        elseif ([IO.File]::Exists($searchProtected) -or [IO.File]::Exists($searchPlain)) { $searchState = 'Saved in an older file; it moves to Windows Credential Manager on next launch or --setup' }
         else { $searchState = 'Not set (free public search is used)' }
     } else {
         $keyState = if ([IO.File]::Exists($keyPlain)) { 'Saved in key.txt (mode 600)' } else { 'Not set (run buddy --setup)' }
         $searchState = if ([IO.File]::Exists($searchPlain)) { 'Saved in keenable-key.txt (mode 600)' } else { 'Not set (free public search is used)' }
     }
     $phoneOn = [IO.File]::Exists([IO.Path]::Combine($root, 'home', 'phone.json'))
+    $beginner = if ($settings.Contains('beginnerMode') -and $settings.beginnerMode) { $true } else { $false }
     Write-Host "buddy data folder: $root"
+    Write-Host "Setup style: $(if ($beginner) { 'Beginner (simple choices)' } else { 'Advanced (all choices)' })"
     Write-Host "Chat history: $(Get-BuddyRetentionLabel $retention)"
     Write-Host "Chats are stored inside that folder on this computer. Clearing chats does not delete files buddy made in work."
     Write-Host "AI key: $keyState"
@@ -109,12 +111,14 @@ switch ($actionName) {
             $settings = Read-BuddySettings $root
             $retention = if ($settings.Contains('retention') -and $settings.retention) { [string]$settings.retention } else { 'keep' }
             $autostart = if ($settings.Contains('phoneAutostart') -and $settings.phoneAutostart) { $true } else { $false }
+            $beginner = if ($settings.Contains('beginnerMode')) { [bool]$settings.beginnerMode } else { $false }
             Write-Host 'Settings:'
             Write-Host "1 Chat history: $(Get-BuddyRetentionLabel $retention)"
             Write-Host "2 Phone buddy at login: $(if ($autostart) { 'yes' } else { 'no' })"
-            Write-Host '3 Done'
-            $choice = Read-PrivacyChoice 'Choice' 3 3
-            if ($choice -eq 3) { break }
+            Write-Host "3 Setup style: $(if ($beginner) { 'Beginner (simple choices)' } else { 'Advanced (all choices)' })"
+            Write-Host '4 Done'
+            $choice = Read-PrivacyChoice 'Choice' 4 4
+            if ($choice -eq 4) { break }
             if ($choice -eq 1) {
                 Write-Host '1 keep chats until I clear them (default)'
                 Write-Host '2 clear chats older than 7 days automatically'
@@ -129,6 +133,10 @@ switch ($actionName) {
                 Save-BuddySettings $root $settings
                 Set-BuddyPhoneAutostart $root ([bool]$settings['phoneAutostart'])
                 Write-Host "Phone buddy at login: $(if ($settings['phoneAutostart']) { 'yes' } else { 'no' })"
+            } elseif ($choice -eq 3) {
+                $settings['beginnerMode'] = -not $beginner
+                Save-BuddySettings $root $settings
+                Write-Host "Setup style: $(if ($settings['beginnerMode']) { 'Beginner (simple choices)' } else { 'Advanced (all choices)' })"
             }
         }
     }

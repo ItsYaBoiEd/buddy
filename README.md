@@ -33,13 +33,18 @@ Your PC has to be on, awake and online while you use buddy from your phone. Your
 
 - **Chats stay on this computer.** They are saved in your buddy folder so you can come back to them; in setup you choose whether to keep them until you clear them, auto-clear after 7 or 30 days, or clear every time buddy closes. `buddy --clear-chats` clears them now; clearing chats never deletes files buddy made in its `work` folder.
 - **Messages go to the AI provider you pick.** buddy never sees them. Free tiers often say prompts may be used to improve their products; paid plans usually differ — check your provider's page.
-- **Your key is yours.** On Windows your AI key and web-search key are protected with Windows DPAPI (`key.dpapi` / `keenable-key.dpapi`) and decrypted only when buddy starts, into the buddy process and its phone service. On Linux they are private `chmod 600` files. Never share or sync your buddy folder or keys.
+- **Your key is yours.** On Windows your AI key and web-search key are stored in **Windows Credential Manager** (generic credentials scoped to your Windows user and this buddy folder) and are read only when buddy starts, into the buddy process and its phone service. Older DPAPI key files migrate automatically on launch or `--setup`. On Linux they are private `chmod 600` files. Never share or sync your buddy folder or keys.
 - **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
 - **Freedom levels:** Chat and search only; Ask first (default — asks before anything outside its folder); Full freedom (can do anything your Windows account can). You can change this later with `buddy --setup`.
 - **Free tiers are limited.** Heavy use hits limits; paid use is between you and your provider. Use a free/prepaid key or set a spend limit on your provider account.
 - **Uninstall** turns Phone buddy off first, then asks whether to keep your chats/settings or erase everything.
 
 ## What setup asks
+
+**Setup style first:** **1 Beginner (recommended)** keeps choices simple — it shows only the starter free providers
+(OpenRouter, dl.new), hides custom endpoints, the full-freedom level, phone-at-login and the optional search-key prompt,
+and asks for chat-history retention. **2 Advanced** shows every provider, Other/custom endpoints, all freedom levels,
+phone-at-login and the search-key prompt. Change it later in `buddy --settings`.
 
 **1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them.
 **New to this? Pick OpenRouter (free models) or dl.new (free DeepSeek, no card).** Both start free in under a minute:
@@ -107,10 +112,12 @@ Type anything in buddy to start. If you're not sure what to ask, try one of thes
 - "Search for free AI tools for students and compare the top three"
 - "Explain what this folder contains and suggest a simple cleanup"
 
-Type `/models` to switch models at any time. The **Phone buddy** icon on your desktop gives a new phone link whenever you
-need one — click it anytime. Your chats stay in your buddy folder on this computer; the AI provider sees the messages
-you send, and buddy never sends them anywhere else. Having trouble? Ask in the DevHub Discord — a direct line to
-buddy's maker: https://discord.gg/3uSVKsGfNF
+Type `/help` or `/start` for ideas, or `/models` to switch models at any time. If a free tier runs out, buddy shows a
+plain message: wait a bit, or add another provider or paid key with `--setup`. The **Phone buddy** icon on your desktop
+gives a new phone link whenever you need one — click it anytime. Your first launch shows a one-time welcome screen with
+the same reminders. Your chats stay in your buddy folder on this computer; the AI provider sees the messages you send,
+and buddy never sends them anywhere else. Having trouble? Ask in the DevHub Discord — a direct line to buddy's maker:
+https://discord.gg/3uSVKsGfNF
 
 ## Everyday commands
 
@@ -122,7 +129,7 @@ server):
 | `buddy --privacy` | Show where chats/keys live, your history setting, key protection and phone state. |
 | `buddy --clear-chats` | Delete chats now (asks first; add a number of days to clear older chats, or `yes` to skip the question). |
 | `buddy --export-chats` | Save sanitized JSON copies of your chats to the `exports` folder. |
-| `buddy --settings` | Change chat-history retention or phone-at-login. |
+| `buddy --settings` | Change chat-history retention, phone-at-login or setup style (Beginner/Advanced). |
 | `buddy --doctor` | Quick check: runtime, setup, key, disk space, phone state, with a help link. |
 | `buddy --phone` | Pair a phone or get a new one-time QR/link; `--phone start` starts the service quietly; `--phone off` turns it off. |
 | `buddy --setup` | Change provider, key, freedom level or search key (your saved choices are the defaults). |
@@ -139,8 +146,6 @@ This repo is only the baseline. Take these and adapt them to your own setup:
 - **Shape buddy's rules:** add your own preferences, research habits and project notes to
   `%LOCALAPPDATA%\buddy\home\config\opencode\AGENTS.md` (setup creates it once and leaves it alone). The freedom
   levels live in `app\profile\levels\`.
-- **Beginner mode:** hide Full freedom, custom providers and other advanced choices until someone asks for them — keep
-  the default friendly and simple for first-time users.
 - **Change models or providers:** rerun setup, or edit `%LOCALAPPDATA%\buddy\home\config\opencode\opencode.json` to
   add more OpenAI-compatible providers and models. Type `/models` in buddy to switch. The setup checks in `app\setup.ps1`
   show how presets are shaped.
@@ -178,8 +183,8 @@ stop that. Run `buddy --phone off` to turn phone access off. Run `buddy --uninst
   service's own terms. buddy never sees them.
 - Chat history lives in `%LOCALAPPDATA%\buddy\home` (Linux: `~/.local/share/buddy/home`) and obeys your retention
   setting. `buddy --privacy` shows it; `buddy --clear-chats` clears it; `buddy --export-chats` exports sanitized copies.
-- On Windows your AI and search keys are encrypted with Windows DPAPI in `key.dpapi` and `keenable-key.dpapi` and are
-  decrypted only for the buddy process when it starts (never written to config in plain text). On Linux they are
+- On Windows your AI and search keys live in **Windows Credential Manager**, scoped to your Windows user and buddy
+  folder, and are read only when the buddy process starts (never written to config in plain text). On Linux they are
   private files readable only by your account. Backups of the buddy folder keep chats/settings; on a different Windows
   account or PC, re-enter the keys with `--setup`.
 - Web searches go to Keenable, with Tavily's free search as backup. Keenable keeps search logs under its own terms.
