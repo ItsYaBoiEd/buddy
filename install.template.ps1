@@ -75,6 +75,36 @@
         }
     }
 
+    function Start-BuddyService($rootPath, $runtimePath) {
+        # Updates stop the shared phone service to swap the runtime; bring it back if phone was on.
+        $exe = Join-Path $runtimePath 'opencode.exe'
+        if (![IO.File]::Exists($exe)) { return }
+        $settings = [ordered]@{
+            BUDDY_HOME = $rootPath
+            XDG_CONFIG_HOME = Join-Path $rootPath 'home\config'
+            XDG_DATA_HOME = Join-Path $rootPath 'home\data'
+            XDG_CACHE_HOME = Join-Path $rootPath 'home\cache'
+            XDG_STATE_HOME = Join-Path $rootPath 'home\state'
+            TEMP = Join-Path $rootPath 'home\tmp'
+            TMP = Join-Path $rootPath 'home\tmp'
+            OPENCODE_CONFIG = Join-Path $rootPath 'app\search.json'
+        }
+        $cleared = @('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME')
+        $saved = @{}
+        foreach ($name in @($settings.Keys) + $cleared) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        try {
+            foreach ($name in $settings.Keys) { [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process') }
+            foreach ($name in $cleared) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+            & $exe service start 2>$null | Out-Null
+        } catch {
+            Write-Host 'Could not restart Phone buddy automatically; open Phone buddy on your desktop if you need a new link.'
+        } finally {
+            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+        }
+    }
+
     $downloads = $null
     $stage = $null
     $lock = $null
@@ -216,6 +246,10 @@
         Write-Host 'buddy is installed, but could not remove the temporary install files.'
         if ($invokedAsFile) { exit 1 }
         return
+    }
+
+    if ([IO.File]::Exists((Join-Path $root 'home\phone.json'))) {
+        Start-BuddyService $root $runtime
     }
 
     try {

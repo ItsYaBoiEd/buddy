@@ -55,11 +55,11 @@ if ($node) {
     Write-Host 'SKIP JavaScript syntax check (node not on PATH)'
 }
 
-# 5. CI workflow must exist in the public export list.
+# 5. CI workflow must exist (and, in the dev repo, be listed in the public export paths).
 $ciPath = '.github/workflows/ci.yml'
 $pathsFile = Join-Path $root 'tools\public-export.paths'
 if (-not (Test-Path -LiteralPath (Join-Path $root $ciPath))) { Fail "$ciPath is missing" }
-elseif (-not ((Get-Content -LiteralPath $pathsFile) -contains $ciPath)) { Fail "$ciPath is not listed in tools/public-export.paths" }
+elseif ((Test-Path -LiteralPath $pathsFile) -and -not ((Get-Content -LiteralPath $pathsFile) -contains $ciPath)) { Fail "$ciPath is not listed in tools/public-export.paths" }
 else { Write-Host 'PASS CI workflow is present and exported' }
 
 if ($failed) { exit 1 }

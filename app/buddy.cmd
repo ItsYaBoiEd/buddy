@@ -48,7 +48,7 @@ if /i "%~1"=="--tray" goto tray
 if /i "%~1"=="--setup" goto setup
 if exist "%XDG_CONFIG_HOME%\opencode\opencode.json" goto launch
 :setup
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1"
 if errorlevel 1 exit /b 1
 :launch
 cd /d "%BUDDY_HOME%\work" || exit /b 1

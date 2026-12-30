@@ -36,19 +36,49 @@ function Remove-Tree([IO.FileSystemInfo]$Item) {
     }
 }
 
+function Test-OwnedShortcut([string]$Path, [string]$Root) {
+    try {
+        if (-not [IO.File]::Exists($Path)) { return $false }
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($Path)
+        $target = [string]$shortcut.TargetPath
+        $arguments = [string]$shortcut.Arguments
+        $appDir = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, 'app')).TrimEnd('\', '/')
+        if ($target) {
+            $targetNorm = [IO.Path]::GetFullPath($target).TrimEnd('\', '/')
+            if ($targetNorm -ieq $appDir -or $targetNorm.StartsWith($appDir + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+        if ($arguments -and $arguments.IndexOf($appDir, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        return $false
+    } catch {
+        Write-BuddyCatch -Context "checking shortcut ownership $Path" -ErrorRecord $_ -Root $Root
+        return $false
+    }
+}
+
 function Remove-Installation {
     $parentDir = [IO.Path]::GetDirectoryName($root)
     Set-Location -LiteralPath $parentDir
     [Environment]::CurrentDirectory = $parentDir
     foreach ($folder in 'DesktopDirectory', 'Programs') {
-        $directory = [Environment]::GetFolderPath($folder)
+        $directory = if ($env:BUDDY_TEST_SHORTCUT_DIR) { Join-Path $env:BUDDY_TEST_SHORTCUT_DIR $folder } else { [Environment]::GetFolderPath($folder) }
         if ($directory) {
             foreach ($name in 'buddy.lnk', 'Phone buddy.lnk') {
                 $shortcut = Join-Path $directory $name
-                if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+                if ((Test-Path -LiteralPath $shortcut -PathType Leaf) -and (Test-OwnedShortcut $shortcut $root)) {
                     Remove-Item -LiteralPath $shortcut -Force
                     Write-Host "Removed $shortcut"
                 }
+            }
+        }
+    }
+    $startupDirectory = if ($env:BUDDY_TEST_STARTUP_DIR) { $env:BUDDY_TEST_STARTUP_DIR } else { [Environment]::GetFolderPath('Startup') }
+    if ($startupDirectory) {
+        foreach ($name in 'Phone buddy at login.lnk', 'buddy tray.lnk') {
+            $shortcut = Join-Path $startupDirectory $name
+            if ((Test-Path -LiteralPath $shortcut -PathType Leaf) -and (Test-OwnedShortcut $shortcut $root)) {
+                Remove-Item -LiteralPath $shortcut -Force
+                Write-Host "Removed $shortcut"
             }
         }
     }

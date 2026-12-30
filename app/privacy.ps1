@@ -21,7 +21,12 @@ $actionName = ([string]$Action).ToLowerInvariant()
 if ($actionName -eq 'privacy') { $actionName = 'show' }
 if ($Extra -ieq 'yes') { $Yes = $true }
 elseif ($Extra -match '^\d+$') {
-    [void][int]::TryParse($Extra, [ref]$Days)
+    $parsedDays = 0
+    if (-not [int]::TryParse($Extra, [ref]$parsedDays) -or $parsedDays -lt 1 -or $parsedDays -gt 36500) {
+        Write-Host 'Give a number of days from 1 to 36500, or use yes to delete all chats.'
+        exit 1
+    }
+    $Days = $parsedDays
     if ($Confirm -ieq 'yes') { $Yes = $true }
 }
 
@@ -117,15 +122,29 @@ switch ($actionName) {
         $folder = [IO.Path]::Combine($root, 'exports')
         if (-not [IO.Directory]::Exists($folder)) { $null = [IO.Directory]::CreateDirectory($folder) }
         $count = 0
+        $failed = @()
         foreach ($session in $sessions) {
             if (-not $session.id) { continue }
-            $result = Invoke-BuddyOpenCode $root @('session', 'export', '--standalone', '--sanitize', ([string]$session.id))
+            $sessionId = [string]$session.id
+            $result = Invoke-BuddyOpenCode $root @('session', 'export', '--standalone', '--sanitize', $sessionId)
             if ($result.Code -eq 0) {
-                [IO.File]::WriteAllLines([IO.Path]::Combine($folder, ([string]$session.id + '.json')), [string[]]$result.Output)
-                $count++
+                try {
+                    [IO.File]::WriteAllLines([IO.Path]::Combine($folder, ($sessionId + '.json')), [string[]]$result.Output)
+                    $count++
+                } catch {
+                    Write-BuddyCatch -Context "writing export for $sessionId" -ErrorRecord $_ -Root $root
+                    $failed += "$sessionId (could not write file)"
+                }
+            } else {
+                Write-BuddyLog "exporting chat $sessionId failed with exit code $($result.Code)" 'WARN' $root
+                $failed += "$sessionId (exit $($result.Code))"
             }
         }
         Write-Host "Exported $count chat(s) to $folder"
+        if ($failed.Count) {
+            Write-Host "Could not export $($failed.Count) chat(s): $($failed -join ', '). Details are in $((Get-BuddyLogFile $root))."
+            exit 1
+        }
     }
     'models' { exit (Invoke-BuddyModelsAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot -Extra $Extra) }
     'status' { exit (Invoke-BuddyStatusAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot -ServerSetup $serverSetup) }

@@ -47,9 +47,12 @@ try {
     }
     $saved = $null
     $previous = $null
+    $settingsCorrupt = $false
     if ([IO.File]::Exists($settingsFile)) {
         try { $previous = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($settingsFile)) } catch {
             Write-BuddyCatch -Context "reading existing settings $settingsFile" -ErrorRecord $_ -Root $root
+            $settingsCorrupt = $true
+            $null = Backup-BuddyBrokenFile $settingsFile
         }
     }
     $apiKey = ''
@@ -85,8 +88,15 @@ try {
         $next = 'test'
     } else {
         Write-Host 'NOTICE: buddy is provided as-is, with no warranty and no liability. You are fully responsible for what you do with it, your AI models, prompts, inputs, outputs and anything else; the author accepts no responsibility (see README and LICENSE). By continuing, you accept this.'
-        if ([IO.File]::Exists($settingsFile)) {
-            $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($settingsFile))
+        if ($settingsCorrupt) {
+            Write-Host 'Your saved settings could not be read; a backup was kept and setup will start fresh.'
+            Write-Host 'Before you start:'
+            Write-Host '- Your chats are saved on this computer; you choose how long below.'
+            Write-Host '- Messages go to the AI provider you pick; buddy never sees them.'
+            Write-Host '- Phone buddy lets your phone use the same buddy and chats while this computer is on and awake; turn it off with buddy --phone off.'
+            Write-Host '- Free tiers are limited; paid use is between you and your provider.'
+        } elseif ($previous) {
+            $saved = $previous
             $Provider = $saved.provider
             $BaseUrl = $saved.baseURL
             $Model = $saved.model
@@ -179,18 +189,29 @@ try {
             $choice = Read-Choice 'Service' $skip $default
             if ($choice -eq $skip) {
                 $skipped = $true
-                if ($starterIndex) { $starterPreset = $visible[$starterIndex - 1] }
-                elseif ($visible.Count -gt 0) { $starterPreset = $visible[0] }
-                if ($starterPreset) {
-                    $Provider = $starterPreset.name
-                    $BaseUrl = $starterPreset.baseURL
-                    $Model = $starterPreset.model
+                if ($previous -and $previous.PSObject.Properties['baseURL'] -and $previous.baseURL) {
+                    # Re-running setup and choosing Skip keeps the working provider and key instead of deleting them.
+                    $Provider = if ($previous.PSObject.Properties['provider'] -and $previous.provider) { [string]$previous.provider } else { 'Other' }
+                    $BaseUrl = [string]$previous.baseURL
+                    $Model = if ($previous.PSObject.Properties['model'] -and $previous.model) { [string]$previous.model } else { $Model }
+                    $starterPreset = Get-MatchingPreset $BaseUrl
+                    if ($usesDpapi) { $apiKey = Read-BuddyStoredKey $configDir 'provider' }
+                    elseif ([IO.File]::Exists($installedKey)) { $apiKey = ([IO.File]::ReadAllText($installedKey)).TrimEnd([char[]]"`r`n") }
+                    if ($apiKey) { Write-Host 'Keeping your saved provider and key.' }
                 } else {
-                    $Provider = 'Other'
-                    $BaseUrl = 'https://openrouter.ai/api/v1'
-                    $Model = 'openrouter/free'
+                    if ($starterIndex) { $starterPreset = $visible[$starterIndex - 1] }
+                    elseif ($visible.Count -gt 0) { $starterPreset = $visible[0] }
+                    if ($starterPreset) {
+                        $Provider = $starterPreset.name
+                        $BaseUrl = $starterPreset.baseURL
+                        $Model = $starterPreset.model
+                    } else {
+                        $Provider = 'Other'
+                        $BaseUrl = 'https://openrouter.ai/api/v1'
+                        $Model = 'openrouter/free'
+                    }
+                    $apiKey = ''
                 }
-                $apiKey = ''
                 break
             }
             $preset = $null
@@ -347,15 +368,25 @@ try {
     if ([IO.File]::Exists((Join-Path $configDir 'style.md'))) { $instructionFiles += 'style.md' }
     if ([IO.File]::Exists((Join-Path $configDir 'notes.md'))) { $instructionFiles += 'notes.md' }
     $existingCompaction = $null
+    $existingCustomInstructions = @()
     $existingConfigFile = Join-Path $configDir 'opencode.json'
     if ([IO.File]::Exists($existingConfigFile)) {
         try {
             $existingConfig = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($existingConfigFile))
             if ($existingConfig.PSObject.Properties['compaction'] -and $existingConfig.compaction) { $existingCompaction = $existingConfig.compaction }
+            if ($existingConfig.PSObject.Properties['instructions'] -and $null -ne $existingConfig.instructions) {
+                foreach ($entry in @($existingConfig.instructions)) {
+                    $text = [string]$entry
+                    if ($text -and (@('level.md', 'persona.md', 'style.md', 'notes.md') -notcontains $text) -and ($existingCustomInstructions -notcontains $text)) {
+                        $existingCustomInstructions += $text
+                    }
+                }
+            }
         } catch {
             Write-BuddyCatch -Context "reading existing compaction settings from $existingConfigFile" -ErrorRecord $_ -Root $root -Level 'DEBUG'
         }
     }
+    foreach ($customInstruction in $existingCustomInstructions) { if ($instructionFiles -notcontains $customInstruction) { $instructionFiles += $customInstruction } }
     $config = [ordered]@{
         model = 'buddy/chat'
         providers = @{buddy = @{
@@ -389,11 +420,13 @@ try {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))
     }
     if ($usesDpapi) {
-        Set-BuddyCredential $configDir 'provider' $apiKey
-        if ([IO.File]::Exists($protectedKey)) { [IO.File]::Delete($protectedKey) }
-        if ([IO.File]::Exists($installedKey)) { [IO.File]::Delete($installedKey) }
+        if (-not $skipped -or $apiKey) {
+            Set-BuddyCredential $configDir 'provider' $apiKey
+            if ([IO.File]::Exists($protectedKey)) { [IO.File]::Delete($protectedKey) }
+            if ([IO.File]::Exists($installedKey)) { [IO.File]::Delete($installedKey) }
+        }
     } else {
-        Save-File $installedKey ($utf8.GetBytes($apiKey)) -Private
+        if (-not $skipped -or $apiKey) { Save-File $installedKey ($utf8.GetBytes($apiKey)) -Private }
     }
     Save-File $settingsFile ($utf8.GetBytes((ConvertTo-Json $settings)))
     if ($usesDpapi) {

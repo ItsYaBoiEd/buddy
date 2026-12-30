@@ -18,6 +18,13 @@ function Initialize-BuddyRuntimeEnv([string]$Root) {
     $server = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
     $homeDir = [IO.Path]::Combine($Root, 'home')
     $configDir = [IO.Path]::Combine($homeDir, 'config', 'opencode')
+    # Helper commands must not inherit the user's own OpenCode environment.
+    foreach ($name in 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME', 'OPENCODE_PASSWORD', 'BUDDY_API_KEY', 'BUDDY_KEENABLE_KEY') {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
+    foreach ($item in @(Get-ChildItem Env:)) {
+        if ($item.Name -like 'OPENCODE_SERVER*') { Remove-Item -LiteralPath "Env:$($item.Name)" -ErrorAction SilentlyContinue }
+    }
     $env:OPENCODE_CONFIG = [IO.Path]::Combine($Root, 'app', 'search.json')
     $env:XDG_CONFIG_HOME = [IO.Path]::Combine($homeDir, 'config')
     $env:XDG_DATA_HOME = [IO.Path]::Combine($homeDir, 'data')
@@ -57,6 +64,13 @@ function Save-BuddySettings([string]$Root, $Settings) {
     $path = Get-BuddySettingsPath $Root
     $dir = [IO.Path]::GetDirectoryName($path)
     if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if ([IO.File]::Exists($path)) {
+        $valid = $false
+        try { $null = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)); $valid = $true } catch {
+            Write-BuddyCatch -Context "reading settings $path before saving" -ErrorRecord $_ -Level 'DEBUG'
+        }
+        if (-not $valid) { $null = Backup-BuddyBrokenFile $path }
+    }
     [IO.File]::WriteAllText($path, ($Settings | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
 }
 
@@ -204,7 +218,7 @@ function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.14.1'
+    return '0.15.0'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {

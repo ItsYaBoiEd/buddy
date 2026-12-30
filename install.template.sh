@@ -91,7 +91,7 @@ install_files() (
     echo 'Downloading buddy (about 210 MB). This can take a minute or two.'
     fetch_checked "$buddy_name" "${BUDDY_TEST_BUDDY_SHA256:-$buddy_hash}" "buddy-$encoded_version.zip"
     fetch_checked "$runtime_name" "${BUDDY_TEST_OPENCODE_SHA256:-$runtime_hash}" "$runtime_name"
-    fetch_checked "$pwsh_name" "${BUDDY_TEST_OPENCODE_SHA256:-$pwsh_hash}" "$pwsh_name"
+    fetch_checked "$pwsh_name" "${BUDDY_TEST_PWSH_SHA256:-$pwsh_hash}" "$pwsh_name"
 
     mkdir -p -- "$root"
     exec 9< "$root"

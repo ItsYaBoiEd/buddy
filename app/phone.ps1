@@ -45,7 +45,8 @@ if ($Off -or $Action -ieq 'off') {
         Import-BuddySecretsEnv $configDir
         & $exe service stop *> $null
     }
-    foreach ($file in $markerFile, $serviceFile) {
+    $stateServiceFile = [IO.Path]::Combine($homeDir, 'state', 'opencode', 'service.json')
+    foreach ($file in $markerFile, $serviceFile, $stateServiceFile) {
         if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
     }
     Write-Host 'Phone access is off.'

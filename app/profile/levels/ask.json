@@ -1,7 +1,7 @@
 [
   {"action":"*","resource":"*","effect":"ask"},
   {"action":"websearch","resource":"*","effect":"allow"},
-  {"action":"webfetch","resource":"https://*","effect":"allow"},
+  {"action":"webfetch","resource":"https://*","effect":"ask"},
   {"action":"read","resource":"*","effect":"allow"},
   {"action":"edit","resource":"*","effect":"allow"},
   {"action":"external_directory","resource":"*","effect":"ask"},

@@ -64,6 +64,27 @@ function requestHost(event) {
   }
 }
 
+function providerHosts() {
+  const hosts = new Set()
+  try {
+    const configDir = process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "opencode") : ""
+    if (!configDir) return hosts
+    const config = JSON.parse(readFileSync(join(configDir, "opencode.json"), "utf8"))
+    const providers = config.providers || config.provider || {}
+    for (const provider of Object.values(providers || {})) {
+      const base = provider?.settings?.baseURL || provider?.options?.baseURL || provider?.options?.baseUrl
+      if (typeof base === "string") {
+        try { hosts.add(new URL(base).host.toLowerCase()) } catch (error) {
+          logBuddy("DEBUG", "buddy-ratelimit parsing a provider baseURL", error)
+        }
+      }
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") logBuddy("DEBUG", "buddy-ratelimit reading provider hosts", error)
+  }
+  return hosts
+}
+
 function replaceBody(event, status, type, code, message) {
   const headers = new Headers(event.response.headers)
   headers.set("content-type", "application/json")
@@ -92,6 +113,15 @@ export default {
         const response = event?.response
         const status = response?.status
         if (!response || typeof status !== "number") return
+        const requestUrl = event?.request?.url
+        if (!requestUrl) return
+        let host = ""
+        try { host = new URL(requestUrl).host.toLowerCase() } catch (error) {
+          logBuddy("DEBUG", "buddy-ratelimit parsing the request URL", error)
+          return
+        }
+        const allowedHosts = providerHosts()
+        if (allowedHosts.size === 0 || !allowedHosts.has(host)) return
         const headers = response.headers
         if (status >= 200 && status < 300) {
           const remaining = headerNumber(headers, ["x-ratelimit-remaining-requests", "x-ratelimit-remaining"])

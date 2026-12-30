@@ -212,7 +212,7 @@ function Invoke-BuddyRememberAction {
         return 0
     }
     if ($text.Length -gt 500) { Write-Host 'That note is too long: keep it under 500 characters.'; return 1 }
-    $clean = ($text -replace '[\r\n]+', ' ').Trim()
+    $clean = ($text -replace '[\x00-\x1F\x7F]+', ' ').Trim()
     if ($notes.Count -ge 50) { Write-Host 'You already have 50 saved notes. Remove one with buddy --forget first.'; return 1 }
     $notes += [pscustomobject]@{ text = $clean; added = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
     Save-BuddyNotes $Root $ConfigDir $notes
