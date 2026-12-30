@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { logBuddy } from "../logging.js"
 
 const DEFAULT_HANDOFF_AFTER = 2
 const MAX_REMEMBERED_SESSIONS = 200
@@ -9,7 +10,8 @@ function stateFile() {
     const base = process.env.XDG_STATE_HOME || (process.env.HOME ? join(process.env.HOME, ".local", "state") : "")
     if (!base) return ""
     return join(base, "opencode", "buddy-compaction.json")
-  } catch {
+  } catch (error) {
+    logBuddy("WARN", "buddy-compaction resolving state path", error)
     return ""
   }
 }
@@ -21,14 +23,18 @@ function settingsFile() {
     if (process.env.HOME) return join(process.env.HOME, ".local", "share", "buddy", "home", "buddy-settings.json")
     if (process.env.LOCALAPPDATA) return join(process.env.LOCALAPPDATA, "buddy", "home", "buddy-settings.json")
     return ""
-  } catch {
+  } catch (error) {
+    logBuddy("WARN", "buddy-compaction resolving settings path", error)
     return ""
   }
 }
 
 function readJson(file, fallback) {
   if (!file) return fallback
-  try { return JSON.parse(readFileSync(file, "utf8")) } catch { return fallback }
+  try { return JSON.parse(readFileSync(file, "utf8")) } catch (error) {
+    logBuddy("DEBUG", `buddy-compaction reading ${file}`, error)
+    return fallback
+  }
 }
 
 function writeJson(file, value) {
@@ -36,7 +42,9 @@ function writeJson(file, value) {
   try {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, JSON.stringify(value), "utf8")
-  } catch {}
+  } catch (error) {
+    logBuddy("WARN", `buddy-compaction writing ${file}`, error)
+  }
 }
 
 function handoffThreshold() {
@@ -109,7 +117,9 @@ async function handleCompactionEnded(ctx, event) {
   saveState(state)
   try {
     let old = null
-    try { old = await ctx.session.get({ sessionID }) } catch {}
+    try { old = await ctx.session.get({ sessionID }) } catch (error) {
+      logBuddy("DEBUG", "buddy-compaction reading the session title", error)
+    }
     const title = old && old.title ? String(old.title) : "Earlier chat"
     const newTitle = continuationTitle(title)
     const created = await ctx.session.create({ title: newTitle, metadata: { buddyHandoffFrom: sessionID } })
@@ -121,7 +131,9 @@ async function handleCompactionEnded(ctx, event) {
         const messages = await ctx.session.context({ sessionID })
         const summary = [...(messages || [])].reverse().find((message) => message && message.type === "compaction" && message.summary)
         if (summary) notes = String(summary.summary || "")
-      } catch {}
+      } catch (error) {
+        logBuddy("DEBUG", "buddy-compaction reading session context for summary", error)
+      }
     }
     await ctx.session.prompt({ sessionID: newID, text: buildHandoff(notes, title), delivery: "steer" })
     record.newSessionID = String(newID)
@@ -131,8 +143,11 @@ async function handleCompactionEnded(ctx, event) {
     saveState(state)
     try {
       await ctx.session.synthetic({ sessionID, text: buildNotice(count, newTitle), description: "Fresh chat handoff", resume: true })
-    } catch {}
+    } catch (error) {
+      logBuddy("WARN", "buddy-compaction posting the fresh-chat notice", error)
+    }
   } catch (error) {
+    logBuddy("WARN", "buddy-compaction creating the continuation chat", error)
     record.handedOff = false
     record.lastError = String(error?.message || error).slice(0, 300)
     state.sessions[sessionID] = record
@@ -144,7 +159,9 @@ async function handleCompactionEnded(ctx, event) {
         description: "Compaction handoff",
         resume: true,
       })
-    } catch {}
+    } catch (noticeError) {
+      logBuddy("WARN", "buddy-compaction posting the handoff fallback notice", noticeError)
+    }
   }
 }
 
@@ -169,9 +186,13 @@ export default {
                 }
               }
             }
-          } catch {}
+          } catch (error) {
+            logBuddy("WARN", "buddy-compaction handling an event", error)
+          }
         }
-      } catch {}
+      } catch (error) {
+        logBuddy("WARN", "buddy-compaction event stream stopped", error)
+      }
     })()
   },
 }

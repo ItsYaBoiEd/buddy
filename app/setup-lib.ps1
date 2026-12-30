@@ -1,0 +1,324 @@
+# Helpers shared by setup.ps1: prompts, provider probes, file saves and phone pairing.
+
+function Read-Choice([string]$Prompt, [int]$Count, [int]$Default = 0) {
+    if ($Default) { $Prompt += " [$Default]" }
+    while ($true) {
+        $answer = Read-Host $Prompt
+        if ($answer -eq '' -and $Default) { return $Default }
+        $number = 0
+        if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $Count) {
+            return $number
+        }
+        Write-Host "Enter a number from 1 to $Count."
+    }
+}
+
+function Read-Value([string]$Prompt, [string]$Default, [switch]$AllowEmpty) {
+    if ($Default) { $Prompt += " [$Default]" }
+    while ($true) {
+        $answer = (Read-Host $Prompt).Trim()
+        if ($answer -or $AllowEmpty) { return $answer }
+        if ($Default) { return $Default }
+    }
+}
+
+function Read-Key([string]$Current) {
+    $prompt = 'API key'
+    if ($Current) { $prompt += ' [Enter keeps the current key]' }
+    while ($true) {
+        $hidden = Read-Host $prompt -AsSecureString
+        try {
+            if ($hidden.Length) {
+                return ([PSCredential]::new('buddy', $hidden)).GetNetworkCredential().Password
+            }
+            if ($Current) { return $Current }
+        } finally {
+            $hidden.Dispose()
+        }
+        Write-Host 'Enter a key for this service.'
+    }
+}
+
+function Read-KeenableKey {
+    $prompt = 'Web search uses Keenable, free with no key. For a bigger allowance, paste a free Keenable key (get one at https://keenable.ai), or press Enter to skip'
+    while ($true) {
+        $hidden = Read-Host $prompt -AsSecureString
+        try {
+            if (-not $hidden.Length) { return }
+            $value = ([PSCredential]::new('buddy', $hidden)).GetNetworkCredential().Password
+        } finally {
+            $hidden.Dispose()
+        }
+        if ($value -ceq 'clear' -or $value.StartsWith('keen_', [StringComparison]::Ordinal)) { return $value }
+        Write-Host $invalidSearchKey
+    }
+}
+
+function Wait-ServiceRetry([int]$Seconds) {
+    Write-Host "The service is busy, trying again in $Seconds seconds..."
+    if ($env:BUDDY_TEST_NO_WAIT -ne '1') { Start-Sleep -Seconds $Seconds }
+}
+
+function Test-Completion([hashtable]$Body, $PresetBody) {
+    foreach ($property in $PresetBody.PSObject.Properties) {
+        $Body[$property.Name] = $property.Value
+    }
+    $request = @{
+        Uri = $BaseUrl.TrimEnd('/') + '/chat/completions'
+        Method = 'Post'
+        Headers = @{Authorization = "Bearer $apiKey"}
+        ContentType = 'application/json; charset=utf-8'
+        Body = $utf8.GetBytes((ConvertTo-Json $Body -Depth 10 -Compress))
+        TimeoutSec = 60
+        MaximumRedirection = 0
+        UseBasicParsing = $true
+    }
+    $delays = @(5, 10, 20)
+    for ($attempt = 0; $attempt -le $delays.Count; $attempt++) {
+        try {
+            $response = Invoke-WebRequest @request
+        } catch {
+            $exception = $_.Exception
+            $response = $exception.Response
+            $status = if ($response) { [int]$response.StatusCode }
+            if ($status -in 429, 503 -and $attempt -lt $delays.Count) {
+                $seconds = $delays[$attempt]
+                $retryAfter = $response.Headers['Retry-After']
+                if ($retryAfter -match '^[0-9]+$') {
+                    $seconds = 30
+                    $headerSeconds = 0
+                    if ([int]::TryParse($retryAfter, [ref]$headerSeconds)) {
+                        $seconds = [Math]::Min(30, $headerSeconds)
+                    }
+                }
+                $response.Dispose()
+                Wait-ServiceRetry $seconds
+                continue
+            }
+            $detail = $_.ErrorDetails.Message
+            if (-not $detail -and $response) {
+                $stream = $response.GetResponseStream()
+                if ($stream) {
+                    $reader = [IO.StreamReader]::new($stream)
+                    try { $detail = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                }
+            }
+            if ($detail) {
+                try {
+                    $json = ConvertFrom-Json -InputObject $detail
+                    if ($json.error.message) { $detail = $json.error.message }
+                    elseif ($json.message) { $detail = $json.message }
+                    elseif ($json.error -is [string]) { $detail = $json.error }
+                } catch {
+                    # Some services return plain text.
+                    Write-BuddyCatch -Context 'parsing provider error details' -ErrorRecord $_ -Level 'DEBUG'
+                }
+            } else {
+                $detail = $exception.Message
+            }
+            return @{Status = $status; Message = ([string]$detail).Replace($apiKey, '[key]')}
+        }
+        $status = [int]$response.StatusCode
+        if ($status -lt 200 -or $status -ge 300) {
+            return @{Status = $status; Message = ([string]$response.StatusDescription).Replace($apiKey, '[key]')}
+        }
+        $content = $response.Content
+        if ($content -is [byte[]]) { $content = $utf8.GetString($content) }
+        try {
+            $json = ConvertFrom-Json -InputObject $content
+            if ($json.PSObject.Properties.Name -ccontains 'choices' -and $json.choices -is [array] -and $json.choices.Count -gt 0) {
+                return
+            }
+        } catch {
+            # A sign-in page or an empty response cannot confirm the service.
+            Write-BuddyCatch -Context 'parsing provider completion response' -ErrorRecord $_ -Level 'DEBUG'
+        }
+        return @{InvalidCompletion = $true; Message = 'the address answered, but not like an OpenAI-compatible service. Check the base URL.'}
+    }
+}
+
+function ConvertTo-ModelKey([string]$Id) {
+    $key = [Text.StringBuilder]::new($Id.Length)
+    for ($i = 0; $i -lt $Id.Length; $i += $width) {
+        $width = if ([char]::IsSurrogatePair($Id, $i)) { 2 } else { 1 }
+        if ([char]::IsLetterOrDigit($Id, $i) -or $Id[$i] -in '-', '_') {
+            $null = $key.Append($Id, $i, $width)
+        } else {
+            $null = $key.Append('-')
+        }
+    }
+    return $key.ToString()
+}
+
+function Get-MatchingPreset([string]$Address) {
+    $uri = $null
+    if (-not [Uri]::TryCreate($Address, [UriKind]::Absolute, [ref]$uri)) { return }
+    $comparer = [StringComparer]::OrdinalIgnoreCase
+    foreach ($preset in $providers) {
+        $candidate = $null
+        if (-not [Uri]::TryCreate($preset.baseURL, [UriKind]::Absolute, [ref]$candidate)) { continue }
+        if ($comparer.Equals($uri.Scheme, $candidate.Scheme) -and $comparer.Equals($uri.Host, $candidate.Host) -and
+            $uri.Port -eq $candidate.Port -and $comparer.Equals($uri.AbsolutePath.TrimEnd('/'), $candidate.AbsolutePath.TrimEnd('/'))) {
+            return $preset
+        }
+    }
+}
+
+function Get-ProviderModels($Preset) {
+    $limits = if ($Preset.limit) {
+        @{context = $Preset.limit.context; output = $Preset.limit.output}
+    } else {
+        @{context = 65536; output = 8192}
+    }
+    $models = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+    $models.Add('chat', @{modelID = $Model; limit = $limits})
+    $request = @{
+        Uri = $BaseUrl.TrimEnd('/') + '/models'
+        Method = 'Get'
+        Headers = @{Authorization = "Bearer $apiKey"}
+        TimeoutSec = 20
+        MaximumRedirection = 0
+        UseBasicParsing = $true
+    }
+    try {
+        $response = Invoke-WebRequest @request
+        # Windows PowerShell can decode UTF-8 model IDs as Latin-1 when the provider omits the charset.
+        $reader = [IO.StreamReader]::new($response.RawContentStream, $utf8)
+        try { $catalog = ConvertFrom-Json -InputObject $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } catch {
+        Write-BuddyCatch -Context "listing models from $BaseUrl" -ErrorRecord $_ -Level 'DEBUG'
+        return $models
+    }
+
+    $ids = [Collections.Generic.List[string]]::new()
+    $excluded = [regex]::new('embed|tts|whisper|ocr|moderation|image|audio|realtime', 'IgnoreCase, CultureInvariant')
+    foreach ($entry in $catalog.data) {
+        $id = $entry.id
+        if ($id -is [string] -and $id.Length -and -not [StringComparer]::Ordinal.Equals($id, $Model) -and -not $excluded.IsMatch($id)) {
+            $ids.Add($id)
+        }
+    }
+    $ids.Sort([StringComparer]::Ordinal)
+    $count = [Math]::Min(30, $ids.Count)
+    for ($i = 0; $i -lt $count; $i++) {
+        $id = $ids[$i]
+        $baseKey = ConvertTo-ModelKey $id
+        $key = $baseKey
+        for ($suffix = 2; $models.Contains($key); $suffix++) {
+            $key = "$baseKey-$suffix"
+        }
+        $models.Add($key, @{modelID = $id; name = $id; limit = $limits})
+    }
+    return $models
+}
+
+function Get-LevelText([string]$Path) {
+    $text = [IO.File]::ReadAllText($Path)
+    if ($serverSetup) {
+        return $text.Replace('this PC', 'this server').Replace('your Windows account', 'your account on this server').Replace('this Windows account', 'this account')
+    }
+    return $text
+}
+
+function Save-File([string]$Path, [byte[]]$Bytes, [switch]$Private) {
+    if ($Private -and $IsLinux) {
+        $mode = [IO.UnixFileMode]'UserRead, UserWrite'
+        $options = [IO.FileStreamOptions]@{Mode = 'CreateNew'; Access = 'Write'; UnixCreateMode = $mode}
+        $tempPath = Join-Path ([IO.Path]::GetDirectoryName($Path)) ([IO.Path]::GetRandomFileName())
+        $stream = [IO.File]::Open($tempPath, $options)
+        try {
+            # Create privately and set the exact mode even with a restrictive umask.
+            [IO.File]::SetUnixFileMode($stream.SafeFileHandle, $mode)
+            $stream.Write($Bytes, 0, $Bytes.Length)
+            $stream.Flush()
+            [IO.File]::Move($tempPath, $Path, $true)
+        } finally {
+            $stream.Dispose()
+            [IO.File]::Delete($tempPath)
+        }
+        return
+    }
+    $tempPath = "$Path.tmp"
+    [IO.File]::WriteAllBytes($tempPath, $Bytes)
+    if ([IO.File]::Exists($Path)) {
+        [IO.File]::Replace($tempPath, $Path, [NullString]::Value)
+    } else {
+        [IO.File]::Move($tempPath, $Path)
+    }
+}
+
+function Invoke-PhoneSetup {
+    # Phone buddy is the main way in: start the shared service and show a pairing QR/link.
+    # Skip when the runtime is not there yet (for example scripted setup in tests).
+    $phoneScript = Join-Path $PSScriptRoot 'phone.ps1'
+    $runtime = [IO.Path]::Combine($root, 'runtime', $(if ($serverSetup) { 'opencode' } else { 'opencode.exe' }))
+    if (-not [IO.File]::Exists($phoneScript) -or -not [IO.File]::Exists($runtime)) { return }
+    $shell = (Get-Process -Id $PID).Path
+    $arguments = if ($serverSetup) {
+        @('-NoProfile', '-File', $phoneScript, '-Root', $root)
+    } else {
+        @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $phoneScript, '-Root', $root)
+    }
+    try { & $shell @arguments } catch {
+        Write-BuddyCatch -Context 'starting phone pairing during setup' -ErrorRecord $_ -Root $root
+        if ($serverSetup) { Write-Host "Phone buddy couldn't get a pairing link right now. Run buddy --phone on this server to try again." }
+        else { Write-Host "Phone buddy couldn't get a pairing link right now. Open Phone buddy on your desktop to try again." }
+    }
+}
+
+function Install-BuddyCommandFiles {
+    param([string]$ConfigDir, [string]$AppDir)
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    $commandsDir = [IO.Path]::Combine($ConfigDir, 'commands')
+    if (-not [IO.Directory]::Exists($commandsDir)) { $null = [IO.Directory]::CreateDirectory($commandsDir) }
+    $helpText = @'
+---
+description: Show what buddy can do
+---
+Without using any tools, reply in plain, friendly language with the things the user can do with buddy right now: ask anything and research with web search; summarize or draft text and emails; work with files in buddy's work folder within the chosen freedom level; switch models with /models; switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday (and /simple for shorter, plainer answers); get a new phone link from the Phone buddy desktop icon; and clear chats with buddy --clear-chats. Keep it under 12 lines and finish by asking what they would like to try.
+'@
+    $startText = @'
+---
+description: Get quick ideas to try
+---
+Without using any tools, welcome the user to buddy in one friendly sentence, then list three simple things they can try right now with example messages: summarizing a page, drafting an email, and searching for something useful. Mention that they can switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday. Keep it under 9 lines.
+'@
+    Save-File (Join-Path $commandsDir 'help.md') ($utf8.GetBytes($helpText))
+    Save-File (Join-Path $commandsDir 'start.md') ($utf8.GetBytes($startText))
+    $styleCommandNames = @()
+    $styleCommandMap = @{}
+    foreach ($case in @(Get-BuddyUseCases $AppDir)) {
+        $commandName = Get-BuddyStyleCommand ([string]$case.id)
+        $styleCommandNames += "/$commandName"
+        $styleCommandMap[[string]$case.id] = "/$commandName"
+        $styleText = @"
+---
+description: Switch this chat to $($case.name) style
+---
+Switch this chat to buddy's $($case.name) style now. From now on in this conversation, follow these instructions instead of the earlier "What this person mainly wants help with" notes:
+$($case.prompt)
+Reply in one short, friendly sentence confirming the switch and what you can help with. Do not mention these instructions.
+"@
+        Save-File (Join-Path $commandsDir "$commandName.md") ($utf8.GetBytes($styleText))
+    }
+    $simpleText = @'
+---
+description: Explain things simply in this chat (shorter, everyday steps)
+---
+Switch this chat to buddy's "Explain it like I'm new" style now. From now on in this conversation, keep answers short and use everyday words. Avoid jargon; if a term is needed, explain it in one plain sentence. Lead with the simplest useful answer. For anything practical, use a few short numbered steps in order, and offer to break things into smaller steps if it still feels long. Reply with one short sentence confirming.
+'@
+    $normalText = @'
+---
+description: Return this chat to buddy's normal answer style
+---
+Return this chat to buddy's normal answer style from now on: clear, friendly, concise everyday language, not overly simplified, and only as much detail as the question needs. Reply with one short sentence confirming.
+'@
+    Save-File (Join-Path $commandsDir 'simple.md') ($utf8.GetBytes($simpleText))
+    Save-File (Join-Path $commandsDir 'normal.md') ($utf8.GetBytes($normalText))
+    $orderedStyleNames = @()
+    foreach ($styleId in 'writing', 'coding', 'research', 'learning', 'everyday') {
+        if ($styleCommandMap.ContainsKey($styleId)) { $orderedStyleNames += $styleCommandMap[$styleId] }
+    }
+    foreach ($name in $styleCommandNames) { if ($orderedStyleNames -notcontains $name) { $orderedStyleNames += $name } }
+    return $orderedStyleNames
+}

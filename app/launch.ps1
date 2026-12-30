@@ -14,7 +14,9 @@ $welcomePrompt = ''
 $welcomeFile = [IO.Path]::Combine($root, 'home', 'welcomed')
 if (-not [IO.File]::Exists($welcomeFile) -and -not $env:BUDDY_TEST_CAPTURE -and -not $env:BUDDY_NO_WELCOME) {
     $redirected = $false
-    try { $redirected = [Console]::IsOutputRedirected } catch {}
+    try { $redirected = [Console]::IsOutputRedirected } catch {
+        Write-BuddyCatch -Context 'checking whether launch output is redirected' -ErrorRecord $_ -Root $root -Level 'DEBUG'
+    }
     if (-not $redirected) {
         try {
             Add-Type -AssemblyName System.Windows.Forms
@@ -52,13 +54,16 @@ if (-not [IO.File]::Exists($welcomeFile) -and -not $env:BUDDY_TEST_CAPTURE -and 
             $form.Controls.Add($phoneNote)
             [void]$form.ShowDialog()
         } catch {
+            Write-BuddyCatch -Context 'showing the welcome window' -ErrorRecord $_ -Root $root
             Write-Host "You're set up! This is buddy. Type anything to try me, or click Phone buddy on your desktop to use me from your phone. If your phone stops working, double-click Phone buddy for a fresh link."
         }
         try {
             $welcomeDir = [IO.Path]::GetDirectoryName($welcomeFile)
             if (-not [IO.Directory]::Exists($welcomeDir)) { $null = [IO.Directory]::CreateDirectory($welcomeDir) }
             [IO.File]::WriteAllText($welcomeFile, '1')
-        } catch {}
+        } catch {
+            Write-BuddyCatch -Context "writing welcome marker $welcomeFile" -ErrorRecord $_ -Root $root
+        }
     }
 }
 
@@ -66,13 +71,23 @@ if (-not [IO.File]::Exists($welcomeFile) -and -not $env:BUDDY_TEST_CAPTURE -and 
 try {
     $updateNotice = Get-BuddyUpdateNotice $root
     if ($updateNotice) { Write-Host $updateNotice }
-} catch {}
+} catch {
+    Write-BuddyCatch -Context 'checking for a newer buddy release' -ErrorRecord $_ -Root $root -Level 'DEBUG'
+}
 
 # Apply the chosen chat-history retention before opening buddy.
 $chatStore = Join-Path $PSScriptRoot 'chatstore.ps1'
 if ([IO.File]::Exists($chatStore)) {
     . $chatStore
-    try { Invoke-BuddyRetention -Root $root -Stage 'before' } catch {}
+    try {
+        $closed = Stop-BuddyInteractiveClient $root
+        if ($closed -gt 0) { Write-Host 'buddy was already open; closing the earlier window so only one stays open.' }
+    } catch {
+        Write-BuddyCatch -Context 'closing an earlier buddy window before launch' -ErrorRecord $_ -Root $root
+    }
+    try { Invoke-BuddyRetention -Root $root -Stage 'before' } catch {
+        Write-BuddyCatch -Context 'applying chat retention before launch' -ErrorRecord $_ -Root $root
+    }
 }
 
 Set-Location -LiteralPath $work
@@ -92,6 +107,8 @@ $code = $LASTEXITCODE
 $ErrorActionPreference = $saved
 
 if ([IO.File]::Exists($chatStore)) {
-    try { Invoke-BuddyRetention -Root $root -Stage 'after' } catch {}
+    try { Invoke-BuddyRetention -Root $root -Stage 'after' } catch {
+        Write-BuddyCatch -Context 'applying chat retention after launch' -ErrorRecord $_ -Root $root
+    }
 }
 exit $code

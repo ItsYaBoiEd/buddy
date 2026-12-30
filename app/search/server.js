@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { logBuddy } from "../logging.js"
 
 const api = "https://api.keenable.ai"
 const busy = "Search is busy right now. Try again in a minute, or add a free Keenable key with buddy --setup."
@@ -16,6 +17,8 @@ function connection(keyFile) {
       if (test?.hostname === "127.0.0.1" && ["http:", "https:"].includes(test.protocol)) {
         return { origin: test.origin, key: null }
       }
+    } else {
+      logBuddy("DEBUG", `buddy web search reading Keenable key ${keyFile}`, error)
     }
     return { origin: api, key: null }
   }
@@ -55,7 +58,7 @@ async function keenable(origin, key, query, signal) {
   })
   if (!response.ok) {
     const retryAt = response.status === 429 ? retryDeadline(response.headers.get("Retry-After")) : 0
-    void response.body?.cancel().catch(() => {})
+    void response.body?.cancel().catch((error) => logBuddy("DEBUG", "buddy web search cancelling a failed search response", error))
     return { failure: `http-${response.status}`, retryAt }
   }
 
@@ -70,7 +73,8 @@ async function keenable(origin, key, query, signal) {
       return { url, title: title ?? undefined, content: snippet || description || "", time: {} }
     })
     return { results }
-  } catch {
+  } catch (error) {
+    logBuddy("DEBUG", "buddy web search parsing the Keenable reply", error)
     return { failure: "malformed" }
   }
 }
@@ -92,6 +96,7 @@ async function searchKeenable(keyFile, cacheDir, query, signal) {
     }
   } catch (error) {
     if (signal.aborted) throw error
+    logBuddy("DEBUG", "buddy web search Keenable request failed", error)
     return { failure: timeout.aborted ? "timeout" : "network" }
   }
   if (result.failure) {
@@ -127,7 +132,8 @@ export default {
             const results = reply.data.results
             backend = "tavily"
             return results
-          } catch {
+          } catch (error) {
+            logBuddy("WARN", "buddy web search Tavily fallback failed", error)
             throw new Error(busy)
           }
         } finally {

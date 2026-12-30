@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'logging.ps1')
+
 function Test-BuddyDpapi {
     return -not ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1')
 }
@@ -109,7 +111,10 @@ function Read-BuddyCredential([string]$ConfigDir, [string]$Kind) {
         $value = [BuddyCred]::Read($target)
         if ($null -eq $value) { return '' }
         return $value
-    } catch { return '' }
+    } catch {
+        Write-BuddyCatch -Context 'reading a Windows Credential Manager key' -ErrorRecord $_
+        return ''
+    }
 }
 
 function Set-BuddyCredential([string]$ConfigDir, [string]$Kind, [string]$Value) {
@@ -150,7 +155,10 @@ function Read-BuddyLegacyDpapi([string]$Path) {
         $bytes = [IO.File]::ReadAllBytes($Path)
         if ($bytes.Length -eq 0) { return '' }
         return Unprotect-BuddySecret $bytes
-    } catch { return '' }
+    } catch {
+        Write-BuddyCatch -Context "reading legacy key file $Path" -ErrorRecord $_
+        return ''
+    }
 }
 
 function Read-BuddyStoredKey([string]$ConfigDir, [string]$Kind) {
@@ -166,7 +174,7 @@ function Read-BuddyStoredKey([string]$ConfigDir, [string]$Kind) {
         $value = Read-BuddyLegacyDpapi $dpapiPath
         if ($value) {
             Set-BuddyCredential $ConfigDir $Kind $value
-            try { [IO.File]::Delete($dpapiPath) } catch {}
+            try { [IO.File]::Delete($dpapiPath) } catch { Write-BuddyCatch -Context "deleting migrated key file $dpapiPath" -ErrorRecord $_ }
             return $value
         }
     }
@@ -174,7 +182,7 @@ function Read-BuddyStoredKey([string]$ConfigDir, [string]$Kind) {
         $value = ([IO.File]::ReadAllText($plainPath)).TrimEnd("`r", "`n")
         if ($value) {
             Set-BuddyCredential $ConfigDir $Kind $value
-            try { [IO.File]::Delete($plainPath) } catch {}
+            try { [IO.File]::Delete($plainPath) } catch { Write-BuddyCatch -Context "deleting migrated key file $plainPath" -ErrorRecord $_ }
             return $value
         }
     }

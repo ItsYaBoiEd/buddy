@@ -5,6 +5,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$loggingScript = Join-Path $PSScriptRoot 'logging.ps1'
+if ([IO.File]::Exists($loggingScript)) {
+    . $loggingScript
+} else {
+    function Write-BuddyLog {
+        param([string]$Message = '', [string]$Level = 'INFO', [string]$Root = '')
+        try { [Console]::Error.WriteLine("buddy [$Level] $Message") } catch { $null = $Message }
+    }
+    function Write-BuddyCatch {
+        param([string]$Context = 'buddy', $ErrorRecord = $null, [string]$Root = '', [string]$Level = 'WARN')
+        $detail = if ($ErrorRecord -and $ErrorRecord.Exception) { $ErrorRecord.Exception.Message } elseif ($null -ne $ErrorRecord) { [string]$ErrorRecord } else { 'unknown error' }
+        Write-BuddyLog -Message ("$Context failed: $detail") -Level $Level -Root $Root
+    }
+}
 $root = if ($env:BUDDY_HOME) { $env:BUDDY_HOME } else { Join-Path $env:LOCALAPPDATA 'buddy' }
 $root = [IO.Path]::GetFullPath($root).TrimEnd('\')
 $tempDir = Join-Path $root 'home\tmp'
@@ -73,6 +87,7 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw 'Phone teardown failed.' }
             }
         } catch {
+            Write-BuddyCatch -Context 'stopping phone access during uninstall' -ErrorRecord $_ -Root $root
             Write-Host 'Phone access is still on: run the uninstall again.'
             exit 1
         }
@@ -85,17 +100,34 @@ try {
     }
     if ($EraseChats -and $PSScriptRoot -ine $tempDir) {
         try {
-            . (Join-Path $PSScriptRoot 'secrets.ps1')
-            Remove-BuddyCredentials $root
-        } catch {}
+            $secretsScript = Join-Path $PSScriptRoot 'secrets.ps1'
+            if ([IO.File]::Exists($secretsScript)) {
+                . $secretsScript
+                Remove-BuddyCredentials $root
+            }
+        } catch {
+            Write-BuddyCatch -Context 'removing saved buddy credentials' -ErrorRecord $_ -Root $root
+        }
     }
     if ($PSScriptRoot -ine $tempDir) {
         $null = [IO.Directory]::CreateDirectory($tempDir)
         $copy = Join-Path $tempDir ("uninstall-" + [guid]::NewGuid().ToString('N') + '.ps1')
         [IO.File]::Copy($PSCommandPath, $copy)
+        $loggingCopy = Join-Path $tempDir 'logging.ps1'
+        if ([IO.File]::Exists($loggingScript)) { [IO.File]::Copy($loggingScript, $loggingCopy, $true) }
         $options = if ($EraseChats) { @{EraseChats = $true} } else { @{Yes = $true} }
-        & $copy @options
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $copyCode = 0
+        try {
+            & $copy @options
+            $copyCode = $LASTEXITCODE
+        } finally {
+            if ([IO.File]::Exists($loggingCopy)) {
+                try { [IO.File]::Delete($loggingCopy) } catch {
+                    Write-BuddyCatch -Context "deleting temporary uninstall log helper $loggingCopy" -ErrorRecord $_ -Root $root -Level 'DEBUG'
+                }
+            }
+        }
+        if ($copyCode -ne 0) { exit $copyCode }
     } else {
         Remove-Installation
     }
@@ -105,6 +137,7 @@ try {
         else { Write-Host 'buddy is removed. Your chats and settings were kept.' }
     }
 } catch {
+    Write-BuddyCatch -Context 'running uninstall' -ErrorRecord $_ -Root $root
     Write-Host $_.Exception.Message
     exit 1
 }

@@ -1,5 +1,7 @@
 # buddy
 
+[![CI](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml/badge.svg)](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml)
+
 A friendly AI research companion for your PC **and** your phone. Ask it anything from the buddy window on your Windows 11 PC, or scan its QR code with the OpenCode app on your phone and keep talking from there. It can search the web for you, and your chats stay together.
 
 buddy is a small, ready-made baseline setup of [opencode](https://github.com/anomalyco/opencode) (MIT licence): one line installs it, a few questions set it up, and it starts **buddy on the PC** and **Phone buddy on your phone** straight away. It is deliberately simple so you can take it from here and adapt it to your own setup.
@@ -125,6 +127,9 @@ same background buddy service, so they share chats and settings.
 - **Check the connection:** `buddy --status` and `buddy --doctor` tell you plainly whether phone access is on, whether
   the background service is answering, and the exact next command if it is not. `buddy --tray on` (Windows) puts a
   phone-status icon by your clock and shows a notification if the connection drops.
+- **Only one window and one tray icon:** launching buddy again closes the earlier buddy window instead of stacking
+  terminals; the tray keeps a single icon and replaces its previous helper window rather than leaving old ones open;
+  Phone buddy at login starts hidden without opening a terminal window.
 - **Turn it off:** run `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --phone off`. This stops the background service and
   removes the remote pairing. Your local buddy still works when you open it again.
 - **Phone links are one-time and expire in 5 minutes.** Open a link only on your own phone.
@@ -264,6 +269,9 @@ stop that. Run `buddy --phone off` to turn phone access off. Run `buddy --uninst
   them with `buddy --forget` (or all with `buddy --forget all`).
 - The last free-limit headers a provider sent are cached locally in `home\state\opencode\buddy-usage.json` so
   `buddy --status` and `buddy --doctor` can show them. Nothing there leaves your computer.
+- Errors that buddy catches while doing something are never silently dropped: they are written to
+  `home\logs\buddy.log` (shown by `buddy --doctor`). If the log file itself cannot be written, buddy prints a
+  `could not write log` warning on stderr so troubleshooting is never blind.
 - Auto-compaction timing lives in `home\config\opencode\opencode.json` (set with `buddy --compact`); the handoff count
   lives in `home\buddy-settings.json`. A small `home\state\opencode\buddy-compaction.json` remembers how many times each
   chat was compacted and which continuation chat was started. Handoff notes are passed to your AI provider only as the
@@ -293,6 +301,17 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA%\buddy\app\uninstall
 Uninstall turns phone access off first and removes the buddy and Phone buddy shortcuts.
 Uninstall asks whether to keep your chats, settings and the files in
 buddy's folder for a later install.
+
+## Automated checks
+
+GitHub Actions runs the checks on every push and pull request (`.github/workflows/ci.yml`): JavaScript and shell
+syntax, the public export tests, Windows static checks (`tools/check-code.ps1`, which also rejects silent empty catch
+blocks and scripts over 500 lines), the full Windows app tests (`tests/test-app.ps1`) and the install tests
+(`tests/test-install.ps1`). Run the same static check locally with:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-code.ps1
+```
 
 ## Licence
 

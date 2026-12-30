@@ -31,10 +31,12 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'doctor.ps1', 'chatstore.ps1', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
+    Copy-Item -LiteralPath (Join-Path $app 'ratelimit') -Destination (Join-Path $install 'ratelimit') -Recurse
+    Copy-Item -LiteralPath (Join-Path $app 'compaction') -Destination (Join-Path $install 'compaction') -Recurse
     Copy-Item -LiteralPath (Join-Path $fixtures 'profile') -Destination $profileDir -Recurse
     foreach ($level in 'chat', 'ask', 'full') {
         $relative = "profile\levels\$level.json"
@@ -278,6 +280,82 @@ exit $LASTEXITCODE
     Assert ((Get-BuddyModelLabel 'https://api.dl.new/v1').Contains('Fast & free (DeepSeek)')) 'DeepSeek personality label'
     Assert ((Get-BuddyModelLabel 'https://api.refuseless.com/v1').Contains('More requests (Refuseless, paid)')) 'Refuseless personality label'
     Write-Output 'PASS model switch: personality cards, quick switch preset with key check, preserved style/notes instructions and no phone pair.'
+}
+
+function Check-LoggingAndSingleWindow {
+    $savedLog = $env:BUDDY_LOG_PATH
+    $logRoot = Join-Path $temp 'log tests'
+    $goodLog = Join-Path $logRoot 'home\logs\buddy.log'
+    try {
+        $env:BUDDY_LOG_PATH = $goodLog
+        Write-BuddyLog 'unit probe line' 'INFO' -Root $logRoot
+        try { throw 'boom-test' } catch { Write-BuddyCatch -Context 'unit catch probe' -ErrorRecord $_ -Root $logRoot }
+        $text = [IO.File]::ReadAllText($goodLog)
+        Assert ($text.Contains('unit probe line') -and $text.Contains('unit catch probe failed: boom-test')) 'logging helpers record messages and caught errors'
+        $badLog = Join-Path $logRoot 'log-is-a-directory'
+        $null = [IO.Directory]::CreateDirectory($badLog)
+        $env:BUDDY_LOG_PATH = $badLog
+        $logDriver = Join-Path $temp 'log-driver.ps1'
+        [IO.File]::WriteAllText($logDriver, "param(`$Logging, `$LogPath)`n. `$Logging`n`$env:BUDDY_LOG_PATH = `$LogPath`nWrite-BuddyLog 'should fail visibly' 'WARN'`n", $utf8)
+        $savedEap = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $logDriver (Join-Path $app 'logging.ps1') $badLog 2>&1
+        } finally {
+            $ErrorActionPreference = $savedEap
+        }
+        Assert (($out -join "`n").Contains('buddy: could not write log')) 'a failed log write reports to stderr instead of being silent'
+    } finally {
+        $env:BUDDY_LOG_PATH = $savedLog
+    }
+
+    $windowRoot = Join-Path $temp 'window root'
+    $tmpDir = Join-Path $windowRoot 'home\tmp'
+    $null = [IO.Directory]::CreateDirectory($tmpDir)
+    $shellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Start-Sleep -Seconds 60'))
+    $helper = Start-Process -FilePath $shellExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + $encoded) -PassThru -WindowStyle Hidden
+    try {
+        [IO.File]::WriteAllText((Join-Path $tmpDir 'tray-helper.pid'), [string]$helper.Id)
+        Start-Sleep -Milliseconds 300
+        $killed = Stop-BuddyTrayHelperWindow $windowRoot
+        Start-Sleep -Milliseconds 500
+        Assert ($killed -and -not (Get-Process -Id $helper.Id -ErrorAction SilentlyContinue) -and -not [IO.File]::Exists((Join-Path $tmpDir 'tray-helper.pid'))) 'Stop-BuddyTrayHelperWindow closes the previous tray helper window'
+    } finally {
+        try { if (Get-Process -Id $helper.Id -ErrorAction SilentlyContinue) { Stop-Process -Id $helper.Id -Force -ErrorAction SilentlyContinue } } catch {
+            Write-BuddyCatch -Context 'cleaning up tray helper test process' -ErrorRecord $_ -Level 'DEBUG'
+        }
+    }
+
+    $runtimeDir = Join-Path $windowRoot 'runtime'
+    $workDir = Join-Path $windowRoot 'work'
+    $null = [IO.Directory]::CreateDirectory($runtimeDir)
+    $null = [IO.Directory]::CreateDirectory($workDir)
+    $exeCopy = Join-Path $runtimeDir 'opencode.exe'
+    Copy-Item -LiteralPath $shellExe -Destination $exeCopy -Force
+    $sleepScript = Join-Path $temp 'sleep-opencode.ps1'
+    [IO.File]::WriteAllText($sleepScript, "param([string]`$WorkDir, [string]`$Mode = '')`nStart-Sleep -Seconds 60`n", $utf8)
+    $quotedSleep = '"' + $sleepScript + '"'
+    $quotedWork = '"' + $workDir + '"'
+    $oldTui = Start-Process -FilePath $exeCopy -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $quotedSleep, $quotedWork) -PassThru -WindowStyle Hidden
+    $serviceProc = $null
+    try {
+        Start-Sleep -Milliseconds 400
+        $serviceProc = Start-Process -FilePath $exeCopy -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $quotedSleep, $quotedWork, 'serve') -PassThru -WindowStyle Hidden
+        Start-Sleep -Milliseconds 400
+        $closed = Stop-BuddyInteractiveClient $windowRoot
+        Start-Sleep -Milliseconds 500
+        Assert ($closed -ge 1 -and -not (Get-Process -Id $oldTui.Id -ErrorAction SilentlyContinue)) 'Stop-BuddyInteractiveClient closes an earlier interactive buddy window'
+        Assert ($null -ne (Get-Process -Id $serviceProc.Id -ErrorAction SilentlyContinue)) 'Stop-BuddyInteractiveClient leaves the background service process running'
+    } finally {
+        try { if (Get-Process -Id $oldTui.Id -ErrorAction SilentlyContinue) { Stop-Process -Id $oldTui.Id -Force -ErrorAction SilentlyContinue } } catch {
+            Write-BuddyCatch -Context 'cleaning up old TUI test process' -ErrorRecord $_ -Level 'DEBUG'
+        }
+        try { if ($serviceProc -and (Get-Process -Id $serviceProc.Id -ErrorAction SilentlyContinue)) { Stop-Process -Id $serviceProc.Id -Force -ErrorAction SilentlyContinue } } catch {
+            Write-BuddyCatch -Context 'cleaning up service test process' -ErrorRecord $_ -Level 'DEBUG'
+        }
+    }
+    Write-Output 'PASS logging reports caught errors and failed log writes, tray helpers reuse one window, and an earlier buddy window is closed.'
 }
 
 function Check-KeenableSetup {
@@ -801,7 +879,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.14.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.14.1') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -809,7 +887,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.14.0')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.14.1')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -854,6 +932,9 @@ try {
     $settings = Read-Json $privacySettings
     $startupLink = Join-Path $startupDir 'Phone buddy at login.lnk'
     Assert ($settings.retention -ceq '7' -and $settings.phoneAutostart -eq $true -and [IO.File]::Exists($startupLink)) 'settings saves 7-day retention and creates the phone-at-login shortcut'
+    $startupReader = New-Object -ComObject WScript.Shell
+    $startupShortcut = $startupReader.CreateShortcut($startupLink)
+    Assert ($startupShortcut.TargetPath -ieq (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -and $startupShortcut.Arguments.Contains('-WindowStyle Hidden') -and $startupShortcut.Arguments.Contains('phone.ps1')) 'phone-at-login starts hidden without a terminal window'
     [IO.File]::WriteAllText($answersFile, '["2","4"]', $utf8)
     $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'privacy.ps1') $answersFile settings
     Assert-Exit $LASTEXITCODE 0 $out 'settings turn autostart off'
@@ -1051,7 +1132,8 @@ try {
         Assert-Exit $LASTEXITCODE 0 $out "setup $level"
         Assert ($out -ccontains 'All set.') 'completion message'
         Check-Probes $offset $model
-        Assert ((Get-ChildItem -LiteralPath $homeDir -File -Recurse).Count -eq 14) 'config files, persona and /help /start/style commands written and no key file'
+        $homeFileNames = @(Get-ChildItem -LiteralPath $homeDir -File -Recurse | Where-Object { $_.FullName -notmatch '\\logs\\' } | ForEach-Object { $_.FullName.Substring($homeDir.Length + 1) })
+    Assert ($homeFileNames.Count -eq 14) "config files, persona and /help /start/style commands written and no key file: $($homeFileNames -join ', ')"
         Assert (-not [IO.File]::Exists((Join-Path $config 'key.dpapi')) -and -not [IO.File]::Exists((Join-Path $config 'key.txt'))) 'no plaintext or DPAPI key file remains'
         Assert ((Read-BuddyCredential $config 'provider') -ceq $key) 'provider key is stored in Windows Credential Manager'
         $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
@@ -1202,6 +1284,7 @@ try {
     Check-ServiceModelDefaults
     Check-ServerSetup
     Check-ModelSwitch
+    Check-LoggingAndSingleWindow
 } finally {
     if ($listener) { $listener.Stop() }
     if ($server) {

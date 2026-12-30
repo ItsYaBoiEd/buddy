@@ -20,7 +20,10 @@ Report-Check 'buddy runtime is installed' ([IO.File]::Exists($exe)) 'Run the ins
 Report-Check 'buddy setup is saved' ([IO.File]::Exists([IO.Path]::Combine($configDir, 'opencode.json'))) 'Run buddy --setup.'
 $hasKey = $false
 if (Test-BuddyDpapi) {
-    try { $hasKey = [bool](Read-BuddyStoredKey $configDir 'provider') } catch { $hasKey = $false }
+    try { $hasKey = [bool](Read-BuddyStoredKey $configDir 'provider') } catch {
+        Write-BuddyCatch -Context 'reading the saved provider key' -ErrorRecord $_ -Root $root
+        $hasKey = $false
+    }
 } else {
     $keyFile = [IO.Path]::Combine($configDir, 'key.txt')
     if ([IO.File]::Exists($keyFile)) { $hasKey = -not [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($keyFile)) }
@@ -44,7 +47,10 @@ if ($hasKey -and $baseUrl -and -not ($env:BUDDY_TEST_CAPTURE -or $env:BUDDY_DISA
             Write-Host 'OK   AI service is reachable and the key works'
         } catch {
             $status = 0
-            try { if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode } } catch {}
+            try { if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode } } catch {
+                Write-BuddyCatch -Context 'reading provider HTTP status' -ErrorRecord $_ -Root $root -Level 'DEBUG'
+            }
+            Write-BuddyCatch -Context "checking provider $provider at $baseUrl" -ErrorRecord $_ -Root $root
             if ($status -in 401, 403) {
                 Report-Check 'AI service accepts the key' $false 'Your key was rejected. Run buddy --setup to check or replace it.'
             } elseif ($status -eq 404) {
@@ -61,7 +67,9 @@ try {
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
     $freeGb = [Math]::Round($drive.AvailableFreeSpace / 1GB, 1)
     Report-Check "Disk space free: $freeGb GB" ($freeGb -gt 1) 'Free up some disk space.'
-} catch {}
+} catch {
+    Write-BuddyCatch -Context 'checking free disk space' -ErrorRecord $_ -Root $root
+}
 $usage = Get-BuddyUsageCache $root
 if ($usage) {
     if ($usage.ContainsKey('status') -and [int]$usage.status -eq 429) {
@@ -82,5 +90,8 @@ if ($phoneOn) {
 } else {
     Write-Host 'Phone buddy: off (buddy --phone pairs it)'
 }
+$logFile = Get-BuddyLogFile $root
+if ([IO.File]::Exists($logFile)) { Write-Host "Troubleshooting log: $logFile" }
+else { Write-Host "Troubleshooting log: $logFile (created when an error is logged)" }
 Write-Host 'Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF'
 exit $(if ($ok) { 0 } else { 1 })

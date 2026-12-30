@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
 . (Join-Path $PSScriptRoot 'secrets.ps1')
+. (Join-Path $PSScriptRoot 'logging.ps1')
 
 function Resolve-BuddyRoot {
     if ($Root) { return [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') }
@@ -109,7 +110,9 @@ Write-Host 'Phone buddy: open the link below (or scan the QR code) in the OpenCo
 # Start the service on its own first so it never inherits an installer or caller output pipe.
 $null = & $exe service start 2>$null | Out-Null
 $redirected = $false
-try { $redirected = [Console]::IsOutputRedirected } catch {}
+try { $redirected = [Console]::IsOutputRedirected } catch {
+    Write-BuddyCatch -Context 'checking whether phone output is redirected' -ErrorRecord $_ -Root $root -Level 'DEBUG'
+}
 if ($redirected) {
     # A background service started by pair inherits our output handle. When output is a
     # pipe (scripted install, tests) that keeps the caller waiting for end-of-file forever;
@@ -121,7 +124,9 @@ if ($redirected) {
     try {
         $savedEncoding = [Console]::OutputEncoding
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    } catch {}
+    } catch {
+        Write-BuddyCatch -Context 'setting UTF-8 console encoding for phone pairing' -ErrorRecord $_ -Root $root
+    }
     $code = 1
     try {
         if ($serverSetup) {
@@ -138,7 +143,9 @@ if ($redirected) {
                 & $env:ComSpec /d /c $batch
                 $code = $LASTEXITCODE
             } finally {
-                try { [IO.File]::Delete($batch) } catch {}
+                try { [IO.File]::Delete($batch) } catch {
+                    Write-BuddyCatch -Context "deleting phone pairing batch $batch" -ErrorRecord $_ -Root $root -Level 'DEBUG'
+                }
             }
         }
     } finally {
@@ -154,11 +161,15 @@ if ($redirected) {
                     $text = [regex]::Replace($text, "$([char]27)\[[0-9;?]*[ -/]*[@-~]", '')
                     [Console]::Out.WriteLine($text)
                 }
-                try { [IO.File]::Delete($file) } catch {}
+                try { [IO.File]::Delete($file) } catch {
+                    Write-BuddyCatch -Context "deleting phone pairing output $file" -ErrorRecord $_ -Root $root -Level 'DEBUG'
+                }
             }
         }
     } finally {
-        if ($null -ne $savedEncoding) { try { [Console]::OutputEncoding = $savedEncoding } catch {} }
+        if ($null -ne $savedEncoding) { try { [Console]::OutputEncoding = $savedEncoding } catch {
+            Write-BuddyCatch -Context 'restoring console encoding after phone pairing' -ErrorRecord $_ -Root $root -Level 'DEBUG'
+        } }
     }
 } else {
     & $exe pair --remote --yes

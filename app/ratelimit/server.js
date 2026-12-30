@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { logBuddy } from "../logging.js"
 
 const friendly = "You're out of free requests for now. Wait a bit and try again, or on your PC run buddy --models to switch to another free model, or buddy --setup to add another provider or paid key."
 const serverError = ["server_error", "service_error", "The AI service had a problem on its side. Wait a minute and try again. If it keeps happening, on your PC run buddy --models to switch provider, or buddy --status."]
@@ -13,7 +14,8 @@ function usageFile() {
     const base = process.env.XDG_STATE_HOME || (process.env.HOME ? join(process.env.HOME, ".local", "state") : "")
     if (!base) return ""
     return join(base, "opencode", "buddy-usage.json")
-  } catch {
+  } catch (error) {
+    logBuddy("WARN", "buddy-ratelimit resolving usage cache path", error)
     return ""
   }
 }
@@ -23,12 +25,16 @@ function recordUsage(patch) {
   if (!file) return
   try {
     let previous = {}
-    try { previous = JSON.parse(readFileSync(file, "utf8")) } catch {}
+    try { previous = JSON.parse(readFileSync(file, "utf8")) } catch (error) {
+      if (error?.code !== "ENOENT") logBuddy("DEBUG", `buddy-ratelimit reading ${file}`, error)
+    }
     const next = { ...previous, ...patch, updated: Date.now() }
     for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key]
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, JSON.stringify(next), "utf8")
-  } catch {}
+  } catch (error) {
+    logBuddy("WARN", `buddy-ratelimit writing ${file}`, error)
+  }
 }
 
 function headerNumber(headers, names) {
@@ -52,7 +58,10 @@ function headerText(headers, names) {
 }
 
 function requestHost(event) {
-  try { return new URL(event.request?.url ?? "").host || undefined } catch { return undefined }
+  try { return new URL(event.request?.url ?? "").host || undefined } catch (error) {
+    logBuddy("DEBUG", "buddy-ratelimit reading the request host", error)
+    return undefined
+  }
 }
 
 function replaceBody(event, status, type, code, message) {
@@ -100,7 +109,9 @@ export default {
                 sessionID: event.sessionID,
                 text: `Heads up: you're close to the free limit (about ${Math.floor(remaining)} requests left on this model). Type /models in buddy to switch models, or on your PC run buddy --models or buddy --status.`,
               })
-            } catch {}
+            } catch (error) {
+              logBuddy("WARN", "buddy-ratelimit posting the low-limit warning", error)
+            }
           }
           return
         }
@@ -121,14 +132,18 @@ export default {
         }
         if (status === 400 || status === 404) {
           let text = ""
-          try { text = await response.clone().text() } catch {}
+          try { text = await response.clone().text() } catch (error) {
+            logBuddy("DEBUG", "buddy-ratelimit reading the provider error body", error)
+          }
           if (status === 404 && /model|not found|no endpoints|does not exist/i.test(text)) {
             replaceBody(event, 404, "model_not_found", "model_not_found", "That model isn't available with this provider right now. On your PC run buddy --models to switch to another free model, or buddy --setup to check your provider.")
           } else if (status === 400 && /context.?length|maximum context|too many tokens|context_length_exceeded|prompt is too long|input is too long/i.test(text)) {
             replaceBody(event, 400, "invalid_request_error", "context_length_exceeded", "This chat is too long for this model. Start a new chat with /new, or switch to another model with /models. On your PC, buddy --models shows other free options.")
           }
         }
-      } catch {}
+      } catch (error) {
+        logBuddy("WARN", "buddy-ratelimit handling an HTTP response", error)
+      }
     })
     return ctx.session.hook("retry", async (event) => {
       try {
@@ -141,16 +156,22 @@ export default {
               event.error.message = status === 402
                 ? "This AI service needs credit or payment. Run buddy --setup on your PC to switch provider or add a key."
                 : "Your AI key was rejected. Run buddy --setup on your PC to check or replace the key."
-            } catch {}
+            } catch (error) {
+              logBuddy("DEBUG", "buddy-ratelimit rewriting an error message", error)
+            }
           }
           event.decision = { retry: false }
           return
         }
         if (event.error && typeof event.error.message === "string" && /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network|socket hang up/i.test(event.error.message)) {
-          try { event.error.message = "Couldn't reach the AI service. Check your internet connection and try again. If it keeps happening, run buddy --doctor on your PC." } catch {}
+          try { event.error.message = "Couldn't reach the AI service. Check your internet connection and try again. If it keeps happening, run buddy --doctor on your PC." } catch (error) {
+            logBuddy("DEBUG", "buddy-ratelimit rewriting a network error message", error)
+          }
           event.decision = { retry: false }
         }
-      } catch {}
+      } catch (error) {
+        logBuddy("WARN", "buddy-ratelimit handling a retry decision", error)
+      }
     })
   },
 }
