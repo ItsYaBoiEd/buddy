@@ -4,6 +4,15 @@ A friendly AI research companion for your PC **and** your phone. Ask it anything
 
 buddy is a small, ready-made baseline setup of [opencode](https://github.com/anomalyco/opencode) (MIT licence): one line installs it, a few questions set it up, and it starts **buddy on the PC** and **Phone buddy on your phone** straight away. It is deliberately simple so you can take it from here and adapt it to your own setup.
 
+## Important: use at your own risk — no warranty or liability
+
+buddy is provided **as-is**, with **no warranty and no liability**. To the fullest extent permitted by law, the author accepts
+**no responsibility or liability whatsoever** for anything you or anyone else does with buddy or your AI models, including
+prompts, inputs, outputs, generated content, commands run, files changed or deleted, money spent, third-party services,
+data loss, or any other direct or indirect consequence. **You are entirely responsible** for how you use buddy, what you
+send to your AI provider, what the model produces, and what you do with it. By installing, setting up or using buddy you
+accept this. See [LICENSE](LICENSE) for the full licence text.
+
 ## Install (Windows 11)
 
 1. Press Start, type `powershell`, and open **Windows PowerShell**.

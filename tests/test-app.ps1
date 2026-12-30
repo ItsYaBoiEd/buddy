@@ -81,6 +81,7 @@ function Check-SkipSetup {
     Assert (-not [IO.File]::Exists((Join-Path $configDir 'key.dpapi')) -and -not [IO.File]::Exists((Join-Path $configDir 'key.txt'))) 'skip saves no key file'
     Assert ($requests.Count -eq $offset) 'skip makes no provider request'
     $text = $out -join "`n"
+    Assert ($text.Contains('NOTICE: buddy is provided as-is, with no warranty and no liability. You are fully responsible for what you do with it, your AI models, prompts, inputs, outputs and anything else; the author accepts no responsibility (see README and LICENSE). By continuing, you accept this.')) 'setup prints the no-liability notice'
     Assert ($text.Contains('Before you start:') -and $text.Contains('- Your chats are saved on this computer; you choose how long below.') -and $text.Contains('- Messages go to the AI provider you pick; buddy never sees them.')) 'setup prints the before-you-start rundown'
     Assert ($text.Contains('New to this? Best for beginners: 1 OpenRouter (free models, no card) or 5 dl.new (free DeepSeek, no card). Both start free in under a minute.')) 'beginner recommendation names the starter presets'
     Assert ($text.Contains('Free tiers are limited: heavy use will hit limits.')) 'free-tier reality check appears before the menu'
@@ -632,7 +633,7 @@ try {
 
     $help = & (Join-Path $install 'buddy.cmd') --help
     Assert-Exit $LASTEXITCODE 0 $help 'help'
-    Assert (($help -join "`n").Contains('--clear-chats') -and ($help -join "`n").Contains('--doctor')) 'help lists the commands'
+    Assert (($help -join "`n").Contains('--clear-chats') -and ($help -join "`n").Contains('--doctor') -and ($help -join "`n").Contains('provided as-is, with no warranty or liability')) 'help lists the commands and the no-liability notice'
     Write-Output 'PASS privacy summary, clear chats, retention on launch, settings/autostart, doctor and help.'
 
     $shortcutDir = Join-Path $temp 'shortcuts'

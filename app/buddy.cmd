@@ -74,4 +74,6 @@ echo   buddy --settings       change chat history and phone-at-login
 echo   buddy --setup          change provider, key, freedom or search key
 echo   buddy --doctor         check buddy is healthy
 echo   buddy --help           show this list
+echo.
+echo buddy is provided as-is, with no warranty or liability; you are fully responsible for your use of it and your AI models.
 exit /b 0

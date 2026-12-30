@@ -317,6 +317,7 @@ try {
         if (-not $Provider) { $Provider = 'Other' }
         $next = 'test'
     } else {
+        Write-Host 'NOTICE: buddy is provided as-is, with no warranty and no liability. You are fully responsible for what you do with it, your AI models, prompts, inputs, outputs and anything else; the author accepts no responsibility (see README and LICENSE). By continuing, you accept this.'
         if ([IO.File]::Exists($settingsFile)) {
             $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($settingsFile))
             $Provider = $saved.provider
