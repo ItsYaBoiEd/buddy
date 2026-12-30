@@ -29,10 +29,12 @@ function Remove-Installation {
     foreach ($folder in 'DesktopDirectory', 'Programs') {
         $directory = [Environment]::GetFolderPath($folder)
         if ($directory) {
-            $shortcut = Join-Path $directory 'buddy.lnk'
-            if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
-                Remove-Item -LiteralPath $shortcut -Force
-                Write-Host "Removed $shortcut"
+            foreach ($name in 'buddy.lnk', 'Phone buddy.lnk') {
+                $shortcut = Join-Path $directory $name
+                if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+                    Remove-Item -LiteralPath $shortcut -Force
+                    Write-Host "Removed $shortcut"
+                }
             }
         }
     }
@@ -59,13 +61,19 @@ function Remove-Installation {
 
 try {
     if (-not [IO.Path]::GetDirectoryName($root)) { throw 'The install folder must be below the drive root.' }
-    if ($PSScriptRoot -ine $tempDir -and [IO.File]::Exists((Join-Path $root 'home\phone.json'))) {
+    $phoneMarker = Join-Path $root 'home\phone.json'
+    $serviceFile = Join-Path $root 'home\config\opencode\service.json'
+    if ($PSScriptRoot -ine $tempDir -and ([IO.File]::Exists($phoneMarker) -or [IO.File]::Exists($serviceFile))) {
         try {
-            . (Join-Path $PSScriptRoot 'phone-lib.ps1')
-            $code = Invoke-PhoneAdmin Off $root
-            if ($code -ne 0) { throw 'Phone teardown failed.' }
+            $phoneScript = Join-Path $PSScriptRoot 'phone.ps1'
+            if ([IO.File]::Exists($phoneScript)) {
+                $shell = (Get-Process -Id $PID).Path
+                $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $phoneScript, '-Root', $root, '-Off')
+                & $shell @arguments
+                if ($LASTEXITCODE -ne 0) { throw 'Phone teardown failed.' }
+            }
         } catch {
-            Write-Host 'Phone access is still on: run the uninstall again and allow the Windows prompt.'
+            Write-Host 'Phone access is still on: run the uninstall again.'
             exit 1
         }
     }

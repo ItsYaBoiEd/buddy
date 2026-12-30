@@ -1,8 +1,4 @@
-param([string]$Script, [string]$AnswersFile, [switch]$PhoneOnly)
-. (Join-Path $PSScriptRoot 'phone-process.ps1')
-function Get-NetRoute { [pscustomobject]@{InterfaceIndex = 5; DestinationPrefix = '0.0.0.0/0'; RouteMetric = 0} }
-function Get-NetIPInterface($AddressFamily) { [pscustomobject]@{InterfaceIndex = 5; InterfaceMetric = 10} }
-function Get-NetIPAddress($InterfaceIndex) { [pscustomobject]@{AddressFamily = 'IPv4'; IPAddress = '192.0.2.18'; PrefixOrigin = 'Dhcp'} }
+param([string]$Script, [string]$AnswersFile)
 $answers = [Collections.Queue]::new()
 foreach ($answer in (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($AnswersFile)))) {
     $answers.Enqueue($answer)
@@ -18,5 +14,5 @@ function Read-Host([string]$Prompt, [switch]$AsSecureString) {
     }
     return $value
 }
-& $Script -PhoneOnly:$PhoneOnly
+& $Script
 exit $LASTEXITCODE

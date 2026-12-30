@@ -5,7 +5,7 @@ $scratch = [IO.Path]::GetFullPath((Join-Path $fixtures '.scratch'))
 $temp = Join-Path $scratch ('buddy tests ' + [guid]::NewGuid().ToString('N'))
 $utf8 = New-Object Text.UTF8Encoding($false)
 $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
-$cleared = @('OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME', 'OPENCODE_SERVER', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_SERVER_NEW')
+$cleared = @('OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME', 'OPENCODE_PASSWORD', 'OPENCODE_SERVER', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_SERVER_NEW')
 $snapshot = @{}
 foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT')) {
     $snapshot[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -29,10 +29,9 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'phone-lib.ps1', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'uninstall.ps1', 'phone.ps1', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
-    [IO.File]::Copy((Join-Path $fixtures 'record-phone.ps1'), (Join-Path $install 'phone.ps1'))
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
     Copy-Item -LiteralPath (Join-Path $fixtures 'profile') -Destination $profileDir -Recurse
     foreach ($level in 'chat', 'ask', 'full') {
@@ -45,28 +44,24 @@ function Install-App([string]$Name) {
     return $install
 }
 
-function Invoke-Prompts([string[]]$Answers, [switch]$PhoneOnly, [string]$Shell = 'powershell.exe') {
+function Invoke-Prompts([string[]]$Answers, [string]$Shell = 'powershell.exe') {
     $file = Join-Path $temp 'answers.json'
     [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $Answers), $utf8)
-    $switches = @()
-    if ($PhoneOnly) { $switches += '-PhoneOnly' }
-    & $Shell @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'setup.ps1') $file @switches
+    & $Shell @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'setup.ps1') $file
 }
 
-function Check-ServerPhoneChoice {
-    $install = Install-App 'server phone choice'
-    $out = Invoke-Prompts @('3') -PhoneOnly
-    Assert-Exit $LASTEXITCODE 0 $out 'always-on server phone choice'
-    $expected = @(
-        'PROMPT 1 no, 2 yes, on my home Wi-Fi, 3 any time, anywhere (an always-on server) [1]'
-        'Rent any small always-on Linux server (Ubuntu or Debian). Sign in to it and paste this line:'
-        '  curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | bash'
-        'It asks the same questions as here. Then in Termius, add the server (its address, your user name and key) and tap it to open buddy.'
-        'All set.'
-    )
-    Assert (($out[1..($out.Length - 1)] -join "`n") -ceq ($expected -join "`n")) 'server choice prints exactly three lines after the menu'
-    Assert (-not [IO.File]::Exists("$env:BUDDY_HOME.calls")) 'server choice skips elevation'
-    Write-Output 'PASS Windows phone choice 3 prints the server instructions and skips elevation.'
+function Install-FakeRuntime([string]$Install) {
+    $runtime = Join-Path $env:BUDDY_HOME 'runtime'
+    $null = [IO.Directory]::CreateDirectory($runtime)
+    $exe = Join-Path $runtime 'opencode.exe'
+    & powershell.exe -NoProfile -NonInteractive -Command {
+        param($Source, $Output)
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        Add-Type -TypeDefinition ([IO.File]::ReadAllText($Source)) -ReferencedAssemblies System.Web.Extensions -OutputType ConsoleApplication -OutputAssembly $Output
+    } -Args (Join-Path $fixtures 'fake-opencode.cs'),$exe
+    Assert-Exit $LASTEXITCODE 0 '' 'compile fake runtime'
+    return $exe
 }
 
 function Check-ServerSetup([string]$Shell = 'pwsh') {
@@ -75,9 +70,9 @@ function Check-ServerSetup([string]$Shell = 'pwsh') {
     foreach ($relative in 'profile\levels.txt', 'profile\levels\full.md') {
         [IO.File]::Copy((Join-Path $app $relative), (Join-Path $install $relative), $true)
     }
-    # Record even loading the phone library, including during non-interactive setup.
+    # The runtime is not installed in this fixture, so setup must not try to pair a phone.
     $phoneLog = Join-Path $install 'phone-loaded'
-    [IO.File]::WriteAllText((Join-Path $install 'phone-lib.ps1'), '[IO.File]::WriteAllText((Join-Path $PSScriptRoot "phone-loaded"), "loaded")')
+    [IO.File]::WriteAllText((Join-Path $install 'phone.ps1'), '[IO.File]::WriteAllText((Join-Path $PSScriptRoot "phone-loaded"), "loaded")')
     $searchKey = 'keen_' + [guid]::NewGuid().ToString('N')
     $searchFile = Join-Path $temp 'server search key'
     [IO.File]::WriteAllText($searchFile, $searchKey, $utf8)
@@ -405,10 +400,7 @@ try {
     $null = [IO.Directory]::CreateDirectory($temp)
     $env:TEMP = $temp
     $env:TMP = $temp
-    . (Join-Path $fixtures 'phone-checks.ps1')
     $url = 'http://127.0.0.1:0/v1'
-    Check-PhoneSetupMessages
-    Check-PhoneLibrary
     Check-PresetAddresses
     $install = Install-App 'launcher'
     # Stop at the first prompt so the menu can be checked without a provider.
@@ -422,16 +414,7 @@ try {
     Assert-Exit $LASTEXITCODE 1 $out 'missing runtime'
     Assert ($out -ccontains "buddy isn't installed properly: run the install line again.") 'missing runtime message'
 
-    $runtime = Join-Path $env:BUDDY_HOME 'runtime'
-    $null = [IO.Directory]::CreateDirectory($runtime)
-    $exe = Join-Path $runtime 'opencode.exe'
-    & powershell.exe -NoProfile -NonInteractive -Command {
-        param($Source, $Output)
-        $ErrorActionPreference = 'Stop'
-        $ProgressPreference = 'SilentlyContinue'
-        Add-Type -TypeDefinition ([IO.File]::ReadAllText($Source)) -ReferencedAssemblies System.Web.Extensions -OutputType ConsoleApplication -OutputAssembly $Output
-    } -Args (Join-Path $fixtures 'fake-opencode.cs'),$exe
-    Assert-Exit $LASTEXITCODE 0 '' 'compile fake runtime'
+    $exe = Install-FakeRuntime $install
     $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'launch.json'
     $env:BUDDY_TEST_SESSIONS = Join-Path $temp 'sessions.txt'
     [IO.File]::WriteAllText($env:BUDDY_TEST_SESSIONS, '', $utf8)
@@ -445,9 +428,9 @@ try {
     Assert (($command[1..5] -join '|') -ieq "-NoProfile|-ExecutionPolicy|Bypass|-File|$install\setup.ps1") 'setup invocation'
     $capture = Read-Json $env:BUDDY_TEST_CAPTURE
     $work = Join-Path $env:BUDDY_HOME 'work'
-    Assert (($capture.args -join '|') -ceq "$work|--standalone") "empty history launch arguments: $($capture.args -join ' ')"
+    Assert (($capture.args -join '|') -ceq "$work") "empty history launch arguments: $($capture.args -join ' ')"
     $probe = Read-Json ($env:BUDDY_TEST_CAPTURE + '.session')
-    Assert (($probe.args -join '|') -ceq 'session|list|--standalone') 'session list arguments'
+    Assert (($probe.args -join '|') -ceq 'session|list') 'session list arguments'
     Assert ($probe.cwd -ieq $work -and $probe.env.PWD -ieq $work) 'session list working folder and PWD'
     Assert ($capture.cwd -ieq $work -and $capture.env.PWD -ieq $work) 'working folder and PWD'
     $searchConfig = Join-Path $install 'search.json'
@@ -470,7 +453,7 @@ try {
     $out = & $launcher
     Assert-Exit $LASTEXITCODE 17 $out 'configured launch with inherited ERRORLEVEL'
     $capture = Read-Json $env:BUDDY_TEST_CAPTURE
-    Assert (($capture.args -join '|') -ceq "$work|--standalone|--continue") 'resume when a line starts with ses_'
+    Assert (($capture.args -join '|') -ceq "$work|--continue") 'resume when a line starts with ses_'
     Assert (([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)).Count -eq 1) 'setup skipped with config'
     $probe = Read-Json ($env:BUDDY_TEST_CAPTURE + '.session')
     Assert ($probe.env.OPENCODE_CONFIG -ieq $searchConfig -and $capture.env.OPENCODE_CONFIG -ieq $searchConfig) 'existing homes use the installed search.json'
@@ -480,41 +463,45 @@ try {
         $out = & { $ErrorActionPreference = 'Continue'; & $launcher 2>&1 }
         Assert-Exit $LASTEXITCODE 17 $out 'configured launch without Windows PowerShell on PATH'
         $capture = Read-Json $env:BUDDY_TEST_CAPTURE
-        Assert (($capture.args -join '|') -ceq "$work|--standalone|--continue") 'resume without Windows PowerShell on PATH'
+        Assert (($capture.args -join '|') -ceq "$work|--continue") 'resume without Windows PowerShell on PATH'
         Assert (-not $out) 'successful session list stays out of the terminal'
         Assert (-not [IO.Directory]::GetFiles($capture.env.TEMP, 'buddy-sessions-*.txt').Length) 'successful session list file removed'
-        . (Join-Path $app 'phone-lib.ps1')
-        $phoneHome = Join-Path $temp 'phone at 100% of %TEMP%'
-        foreach ($dir in 'app', 'runtime', 'home\config\opencode') {
-            $null = [IO.Directory]::CreateDirectory((Join-Path $phoneHome $dir))
-        }
-        [IO.File]::Copy($launcher, (Join-Path $phoneHome 'app\buddy.cmd'))
-        [IO.File]::Copy($exe, (Join-Path $phoneHome 'runtime\opencode.exe'))
-        [IO.File]::Copy($legacy, (Join-Path $phoneHome 'home\config\opencode\opencode.json'))
-        $forced = Join-Path $temp 'phone-resume.cmd'
-        [IO.File]::WriteAllText($forced, (Get-PhoneCommandText $phoneHome), $utf8)
-        $out = & $forced
-        Assert-Exit $LASTEXITCODE 17 $out 'forced phone command in literal percent path'
-        $capture = Read-Json $env:BUDDY_TEST_CAPTURE
-        Assert (($capture.args -join '|') -ceq "$phoneHome\work|--standalone|--continue") 'phone command resumes in literal work path'
     } finally { $env:Path = $savedPath }
     [IO.File]::WriteAllLines($env:BUDDY_TEST_SESSIONS, @(' ses_indented', 'SES_uppercase'), $utf8)
     $out = & $launcher --setup
     Assert-Exit $LASTEXITCODE 17 $out 'forced setup'
     $capture = Read-Json $env:BUDDY_TEST_CAPTURE
-    Assert (($capture.args -join '|') -ceq "$work|--standalone") 'ignore lines without the exact session prefix'
+    Assert (($capture.args -join '|') -ceq "$work") 'ignore lines without the exact session prefix'
     Assert (([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)).Count -eq 2) 'forced setup reruns'
     $out = & $launcher --phone
     Assert-Exit $LASTEXITCODE 0 $out 'phone launcher'
-    $phoneArgs = ConvertFrom-Json ([IO.File]::ReadAllLines($env:BUDDY_TEST_SETUP_LOG)[-1])
-    Assert (($phoneArgs[1..6] -join '|') -ieq "-NoProfile|-ExecutionPolicy|Bypass|-File|$install\setup.ps1|-PhoneOnly") 'phone-only setup invocation'
-    Write-Output 'PASS buddy.cmd --phone runs setup.ps1 -PhoneOnly.'
+    $phoneCapture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($phoneCapture.args -join '|') -ceq 'pair|--remote|--yes') 'phone launcher pairs the shared service'
+    Assert ($phoneCapture.cwd -ieq $work -and $phoneCapture.env.PWD -ieq $work) 'phone pairing runs in the work folder'
+    Assert ($phoneCapture.env.OPENCODE_CONFIG -ieq $searchConfig -and $phoneCapture.env.XDG_CONFIG_HOME -ieq (Join-Path $env:BUDDY_HOME 'home\config')) 'phone pairing uses the installed environment'
+    $phoneText = $out -join "`n"
+    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token')) 'phone launcher shows the pairing link'
+    $phoneMarker = Join-Path $env:BUDDY_HOME 'home\phone.json'
+    $serviceFile = Join-Path $env:BUDDY_HOME 'home\config\opencode\service.json'
+    Assert ([IO.File]::Exists($phoneMarker)) 'phone pairing marks phone access as on'
+    [IO.File]::WriteAllText($serviceFile, '{"password":"fixture"}', $utf8)
+    $out = & $launcher --phone off
+    Assert-Exit $LASTEXITCODE 0 $out 'phone off'
+    $phoneCapture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($phoneCapture.args -join '|') -ceq 'service|stop') 'phone off stops the shared service'
+    Assert (-not [IO.File]::Exists($phoneMarker) -and -not [IO.File]::Exists($serviceFile) -and $out -ccontains 'Phone access is off.') 'phone off clears the marker and service settings'
+    [IO.File]::WriteAllText($serviceFile, '{"password":"fixture"}', $utf8)
+    $out = & $launcher --phone start
+    Assert-Exit $LASTEXITCODE 0 $out 'phone service start'
+    $phoneCapture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($phoneCapture.args -join '|') -ceq 'service|start') 'phone start starts the shared service without a pairing link'
+    Write-Output 'PASS buddy.cmd --phone pairs, turns phone access off and starts the shared service.'
     $env:BUDDY_TEST_SESSIONS = $null
     $out = & $launcher 2>&1
     Assert-Exit $LASTEXITCODE 17 $out 'launch after session list failure'
     Assert (-not $out) 'session list output and error stay out of the terminal'
     $capture = Read-Json $env:BUDDY_TEST_CAPTURE
-    Assert (($capture.args -join '|') -ceq "$work|--standalone") 'discard partial session list on failure'
+    Assert (($capture.args -join '|') -ceq "$work") 'discard partial session list on failure'
     Assert (-not [IO.Directory]::GetFiles($capture.env.TEMP, 'buddy-sessions-*.txt').Length) 'failed session list file removed'
     $env:BUDDY_TEST_SETUP_FAIL = '1'
     $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'unexpected launch.json'
@@ -525,6 +512,20 @@ try {
 
     $shortcutDir = Join-Path $temp 'shortcuts'
     $null = [IO.Directory]::CreateDirectory($shortcutDir)
+    $install = Install-App 'uninstall phone'
+    $null = Install-FakeRuntime $install
+    $uninstallHome = Join-Path $env:BUDDY_HOME 'home'
+    $null = [IO.Directory]::CreateDirectory((Join-Path $uninstallHome 'config\opencode'))
+    [IO.File]::WriteAllText((Join-Path $uninstallHome 'phone.json'), '{"on":true}', $utf8)
+    [IO.File]::WriteAllText((Join-Path $uninstallHome 'config\opencode\service.json'), '{}', $utf8)
+    $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'uninstall phone.json'
+    $out = & powershell.exe @psArgs (Join-Path $fixtures 'uninstall-driver.ps1') (Join-Path $install 'uninstall.ps1') 'Yes' $shortcutDir
+    Assert-Exit $LASTEXITCODE 0 $out 'uninstall phone cleanup'
+    $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($capture.args -join '|') -ceq 'service|stop') 'uninstall stops the phone service'
+    Assert (-not [IO.File]::Exists((Join-Path $uninstallHome 'phone.json')) -and -not [IO.File]::Exists((Join-Path $uninstallHome 'config\opencode\service.json'))) 'uninstall clears phone state'
+    Assert (-not [IO.Directory]::Exists($install)) 'uninstall phone removed app'
+    Write-Output 'PASS uninstall stops phone service and clears phone state.'
     foreach ($mode in 'Yes', 'EraseChats', 'Decline', 'Default') {
         # Reinstall the app into the retained home before testing -EraseChats.
         if ($mode -eq 'EraseChats') {
@@ -539,11 +540,12 @@ try {
         }
         foreach ($folder in 'DesktopDirectory', 'Programs') {
             [IO.File]::WriteAllText((Join-Path $shortcutDir "$folder.lnk"), 'test shortcut')
+            [IO.File]::WriteAllText((Join-Path $shortcutDir "$folder-phone.lnk"), 'test phone shortcut')
         }
         $out = & powershell.exe @psArgs (Join-Path $fixtures 'uninstall-driver.ps1') (Join-Path $install 'uninstall.ps1') $mode $shortcutDir
         Assert-Exit $LASTEXITCODE 0 $out "uninstall $mode"
         Assert (-not [IO.Directory]::Exists($install) -and -not [IO.Directory]::Exists((Join-Path $env:BUDDY_HOME 'runtime'))) 'app and runtime removed'
-        Assert ((Get-ChildItem -LiteralPath $shortcutDir -File | Measure-Object).Count -eq 0) 'both shortcuts removed'
+        Assert ((Get-ChildItem -LiteralPath $shortcutDir -File | Measure-Object).Count -eq 0) 'all shortcuts removed'
         Assert ($out -ccontains "Removed $install") 'reported app removal'
         $runtimeIndex = [array]::IndexOf($out, "Removed $env:BUDDY_HOME\runtime")
         Assert ($runtimeIndex -ge 0 -and [array]::IndexOf($out, "Removed $install") -gt $runtimeIndex) 'runtime removed before app'
@@ -565,7 +567,6 @@ try {
         }
     }
     Write-Output 'PASS uninstall: both shortcuts, runtime and app removed, -Yes kept home and work, -EraseChats and interactive n removed the root.'
-    Check-PhoneUninstall
 
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
@@ -581,8 +582,6 @@ try {
     $null = $server.AddCommand((Join-Path $fixtures 'provider-stub.ps1')).AddArgument($listener).AddArgument($key).AddArgument($requests).AddArgument($providerReplies)
     $pending = $server.BeginInvoke()
 
-    Check-PhonePrompts
-    Check-ServerPhoneChoice
     Check-PresetLimits
     Check-KeenableSetup
     $install = Install-App 'setup'
@@ -771,6 +770,20 @@ try {
     Assert ($out -cnotcontains $noTools -and $out -cnotcontains '1 change the model, 2 carry on') 'server error skips tools choices'
     $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
     Assert ($settings.tools -is [bool] -and $settings.tools) 'tools remain enabled after server error'
+
+    $install = Install-App 'auto phone'
+    $exe = Install-FakeRuntime $install
+    $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'auto phone.json'
+    $env:BUDDY_TEST_SESSIONS = Join-Path $temp 'sessions.txt'
+    $out = & powershell.exe @psArgs (Join-Path $install 'setup.ps1') -BaseUrl $url -Model fixture-chat -KeyFile $keyFile -Level ask -NonInteractive
+    Assert-Exit $LASTEXITCODE 0 $out 'setup auto phone'
+    $capture = Read-Json $env:BUDDY_TEST_CAPTURE
+    Assert (($capture.args -join '|') -ceq 'pair|--remote|--yes') 'setup pairs the phone automatically'
+    Assert ($capture.env.XDG_CONFIG_HOME -ieq (Join-Path $env:BUDDY_HOME 'home\config') -and $capture.env.OPENCODE_CONFIG -ieq (Join-Path $install 'search.json')) 'setup phone pairing uses the installed environment'
+    Assert ([IO.File]::Exists((Join-Path $env:BUDDY_HOME 'home\phone.json'))) 'setup marks phone access as on'
+    $phoneText = $out -join "`n"
+    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token') -and $out -ccontains 'All set.') 'setup shows the pairing link and finishes'
+    Write-Output 'PASS setup automatically starts phone buddy and prints the pairing link.'
 
     Check-ServiceModelDefaults
     Check-ServerSetup

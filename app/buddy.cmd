@@ -7,7 +7,7 @@ if not exist "%BUDDY_HOME%\runtime\opencode.exe" (
     exit /b 1
 )
 
-for %%V in (OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_DB OPENCODE_TEST_HOME) do set "%%V="
+for %%V in (OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_DB OPENCODE_TEST_HOME OPENCODE_PASSWORD) do set "%%V="
 for /f "tokens=1 delims==" %%V in ('set OPENCODE_SERVER 2^>nul') do set "%%V="
 set "OPENCODE_CONFIG=%~dp0search.json"
 set "XDG_CONFIG_HOME=%BUDDY_HOME%\home\config"
@@ -39,14 +39,13 @@ set "RANDOM="
 :sessionFile
 set "BUDDY_SESSION_LIST=%TEMP%\buddy-sessions-%RANDOM%%RANDOM%.txt"
 if exist "%BUDDY_SESSION_LIST%" goto sessionFile
-"%BUDDY_HOME%\runtime\opencode.exe" session list --standalone >"%BUDDY_SESSION_LIST%" 2>nul
+"%BUDDY_HOME%\runtime\opencode.exe" session list >"%BUDDY_SESSION_LIST%" 2>nul
 if %errorlevel% equ 0 (
     "%SystemRoot%\System32\findstr.exe" /b /c:"ses_" "%BUDDY_SESSION_LIST%" >nul && set "BUDDY_CONTINUE_ARG=--continue"
 )
 if exist "%BUDDY_SESSION_LIST%" del /q "%BUDDY_SESSION_LIST%"
-"%BUDDY_HOME%\runtime\opencode.exe" "%BUDDY_HOME%\work" --standalone %BUDDY_CONTINUE_ARG%
+"%BUDDY_HOME%\runtime\opencode.exe" "%BUDDY_HOME%\work" %BUDDY_CONTINUE_ARG%
 exit /b %errorlevel%
 :phone
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1" -PhoneOnly
-if errorlevel 1 exit /b 1
-exit /b 0
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0phone.ps1" %2
+exit /b %errorlevel%

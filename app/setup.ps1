@@ -6,7 +6,6 @@ param(
     [ValidateSet('chat', 'ask', 'full')][string]$Level,
     [string]$Provider,
     [switch]$NonInteractive,
-    [switch]$PhoneOnly,
     [Parameter(ParameterSetName = 'SetSearchKey')][string]$KeenableKeyFile,
     [Parameter(ParameterSetName = 'ClearSearchKey')][switch]$ClearKeenableKey
 )
@@ -30,7 +29,6 @@ $profileDir = Join-Path $PSScriptRoot 'profile'
 $levels = @('chat', 'ask', 'full')
 $utf8 = New-Object Text.UTF8Encoding($false)
 $invalidSearchKey = "That doesn't look like a Keenable key (they start with keen_). Try again or press Enter to skip."
-if (-not $serverSetup) { . (Join-Path $PSScriptRoot 'phone-lib.ps1') }
 
 function Read-Choice([string]$Prompt, [int]$Count, [int]$Default = 0) {
     if ($Default) { $Prompt += " [$Default]" }
@@ -277,76 +275,21 @@ function Save-File([string]$Path, [byte[]]$Bytes, [switch]$Private) {
 }
 
 function Invoke-PhoneSetup {
-    if ($NonInteractive) { return }
-    $record = Join-Path $homeDir 'phone.json'
-    if ([IO.File]::Exists($record)) {
-        Write-Host 'Phone access is on. 1 keep it, 2 use a new phone key, 3 turn it off'
-        $action = @('Keep', 'NewKey', 'Off')[(Read-Choice 'Choice' 3 1) - 1]
-        if ($action -eq 'Keep') {
-            if ($PhoneOnly) {
-                $current = Get-PhoneNetwork
-                if ($current) { Write-Host "  Address: $($current.Address)" }
-                else { Write-Host "This PC isn't connected to a network." }
-            }
-            return
-        }
+    # Phone buddy is the main way in: start the shared service and show a pairing QR/link.
+    # Skip when the runtime is not there yet (for example scripted setup in tests).
+    $phoneScript = Join-Path $PSScriptRoot 'phone.ps1'
+    $runtime = [IO.Path]::Combine($root, 'runtime', $(if ($serverSetup) { 'opencode' } else { 'opencode.exe' }))
+    if (-not [IO.File]::Exists($phoneScript) -or -not [IO.File]::Exists($runtime)) { return }
+    $shell = (Get-Process -Id $PID).Path
+    $arguments = if ($serverSetup) {
+        @('-NoProfile', '-File', $phoneScript, '-Root', $root)
     } else {
-        Write-Host 'Use buddy from your phone too? With the free Termius app you can talk to buddy from your phone on your home Wi-Fi. It works only while this PC is on and awake, and only on the same Wi-Fi. For any time, anywhere, buddy needs a machine that stays on. Windows will ask for permission once.'
-        $choice = Read-Choice '1 no, 2 yes, on my home Wi-Fi, 3 any time, anywhere (an always-on server)' 3 1
-        if ($choice -eq 1) { return }
-        if ($choice -eq 3) {
-            Write-Host 'Rent any small always-on Linux server (Ubuntu or Debian). Sign in to it and paste this line:'
-            Write-Host '  curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | bash'
-            Write-Host 'It asks the same questions as here. Then in Termius, add the server (its address, your user name and key) and tap it to open buddy.'
-            return
-        }
-        if ((Read-Choice 'Is this PC on your home Wi-Fi right now? 1 yes, 2 no' 2) -eq 2) {
-            Write-Host 'Phone access only works on your home Wi-Fi. Run setup again from home.'
-            return
-        }
-        $action = 'On'
+        @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $phoneScript, '-Root', $root)
     }
-
-    $keyPath = $resultPath = $messagePath = $null
-    try {
-        if ($action -ne 'Off') {
-            Write-Host 'In Termius on your phone: open Keychain, tap +, choose Generate Key, give it any name and save it. Open the key, copy its public key, and send it to this PC (for example, email it to yourself).'
-            do {
-                $keyLine = Test-PhonePublicKey (Read-Value 'Paste the public key here' -AllowEmpty)
-                if (-not $keyLine) { Write-Host "That isn't a public key. It starts with ssh-ed25519 or ssh-rsa; paste the whole line." }
-            } until ($keyLine)
-            $tmp = [IO.Directory]::CreateDirectory((Join-Path $homeDir 'tmp'))
-            $id = [guid]::NewGuid().ToString('N')
-            $keyPath = Join-Path $tmp.FullName "$id.pub"
-            $resultPath = Join-Path $tmp.FullName "$id.json"
-            [IO.File]::WriteAllText($keyPath, $keyLine, $utf8)
-        }
-        $messagePath = [IO.Path]::GetTempFileName()
-        $code = Invoke-PhoneAdmin $action ([IO.Path]::GetDirectoryName($homeDir)) $keyPath $resultPath -MessageFile $messagePath
-        $phoneMessages = [IO.File]::ReadAllLines($messagePath)
-        foreach ($line in $phoneMessages) { Write-Host $line }
-        if ($code -ne 0) { throw 'Phone setup failed.' }
-        if ($resultPath) { $result = ConvertFrom-Json ([IO.File]::ReadAllText($resultPath)) }
-    } catch {
-        if ($action -eq 'Off') { Write-Host "Phone access wasn't switched off." }
-        elseif ($action -eq 'NewKey') { Write-Host "The phone key wasn't changed." }
-        else { Write-Host "Phone access wasn't switched on." }
-        return
-    } finally {
-        if ($messagePath) { [IO.File]::Delete($messagePath) }
-        if ($keyPath) { [IO.File]::Delete($keyPath) }
-        if ($resultPath) { [IO.File]::Delete($resultPath) }
-    }
-    if ($resultPath) { Get-PhoneTermiusText $result | ForEach-Object { Write-Host $_ } }
-    elseif (-not ($phoneMessages -clike 'Phone access is off.*')) { Write-Host 'Phone access is off.' }
+    try { & $shell @arguments } catch { Write-Host "Phone buddy couldn't get a pairing link right now. Open Phone buddy on your desktop to try again." }
 }
 
 try {
-    if ($PhoneOnly) {
-        if (-not $serverSetup) { Invoke-PhoneSetup }
-        Write-Host 'All set.'
-        exit 0
-    }
     if ([Net.ServicePointManager]::SecurityProtocol -ne [Net.SecurityProtocolType]::SystemDefault) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
@@ -532,7 +475,7 @@ try {
         Save-File $searchKeyPath ($utf8.GetBytes($searchKey)) -Private
     }
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
-    if (-not $serverSetup) { Invoke-PhoneSetup }
+    Invoke-PhoneSetup
     if ($config.providers.buddy.models.get_Count() -gt 1) {
         Write-Host "If buddy says it's busy, type /models in buddy to switch to another model."
     }

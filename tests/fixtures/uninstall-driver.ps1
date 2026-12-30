@@ -1,12 +1,12 @@
 # Redirect only the two actual shell shortcut paths to test files. All other
 # operations, including the script's handoff to home\tmp, use the test install.
 param([string]$Script, [string]$Mode, [string]$ShortcutDir)
-. (Join-Path $PSScriptRoot 'phone-process.ps1')
 $mapped = @{}
 foreach ($name in 'DesktopDirectory', 'Programs') {
     $folder = [Environment]::GetFolderPath($name)
     if (-not $folder) { throw "Missing Windows special folder: $name" }
     $mapped[(Join-Path $folder 'buddy.lnk')] = Join-Path $ShortcutDir "$name.lnk"
+    $mapped[(Join-Path $folder 'Phone buddy.lnk')] = Join-Path $ShortcutDir "$name-phone.lnk"
 }
 function Test-Path([string]$LiteralPath, [string]$PathType) {
     if ($mapped.ContainsKey($LiteralPath)) { $PSBoundParameters['LiteralPath'] = $mapped[$LiteralPath] }

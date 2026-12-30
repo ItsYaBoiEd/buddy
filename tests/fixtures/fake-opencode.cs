@@ -24,6 +24,19 @@ class FakeOpencode
         var capture = new { args, cwd = Environment.CurrentDirectory, env };
         string captureFile = Environment.GetEnvironmentVariable("BUDDY_TEST_CAPTURE");
         string json = new JavaScriptSerializer().Serialize(capture);
+        if (args.Length > 0 && args[0] == "pair")
+        {
+            File.WriteAllText(captureFile, json);
+            Console.WriteLine("Open a link to connect. Links work once and expire in 5 minutes.");
+            Console.WriteLine("  https://example.invalid/auth/connect/fixture-token");
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "service")
+        {
+            File.WriteAllText(captureFile, json);
+            if (args.Length > 1 && args[1] == "status") { Console.WriteLine("http://127.0.0.1:4096"); }
+            return 0;
+        }
         if (args.Length > 0 && args[0] == "session")
         {
             File.WriteAllText(captureFile + ".session", json);

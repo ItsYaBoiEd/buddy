@@ -30,6 +30,51 @@
         return $false
     }
 
+    function Stop-BuddyService($rootPath, $runtimePath) {
+        # The background service answers the phone, so a reinstall or update would see it as a
+        # running buddy. Stop only that service; an open interactive buddy still refuses safely.
+        $prefix = $runtimePath + '\'
+        $service = $false
+        foreach ($process in @(Get-Process -Name opencode -ErrorAction SilentlyContinue)) {
+            $path = $process.Path
+            $info = $null
+            try { $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)" } catch {}
+            if (!$path -and $info) { $path = $info.ExecutablePath }
+            if (!$path -or !$path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $command = if ($info -and $info.CommandLine) { [string]$info.CommandLine } else { '' }
+            if ($command -notmatch '(^|\s)serve(\s|$)') { return }
+            $service = $true
+        }
+        if (!$service) { return }
+        $settings = [ordered]@{
+            BUDDY_HOME = $rootPath
+            XDG_CONFIG_HOME = Join-Path $rootPath 'home\config'
+            XDG_DATA_HOME = Join-Path $rootPath 'home\data'
+            XDG_CACHE_HOME = Join-Path $rootPath 'home\cache'
+            XDG_STATE_HOME = Join-Path $rootPath 'home\state'
+            TEMP = Join-Path $rootPath 'home\tmp'
+            TMP = Join-Path $rootPath 'home\tmp'
+            OPENCODE_CONFIG = Join-Path $rootPath 'app\search.json'
+        }
+        $cleared = @('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME')
+        $saved = @{}
+        foreach ($name in @($settings.Keys) + $cleared) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        try {
+            foreach ($name in $settings.Keys) { [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process') }
+            foreach ($name in $cleared) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+            $exe = Join-Path $runtimePath 'opencode.exe'
+            if ([IO.File]::Exists($exe)) { & $exe service stop 2>$null | Out-Null }
+        } catch {
+        } finally {
+            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+        }
+        for ($waited = 0; $waited -lt 20 -and (Test-BuddyRunning $runtimePath); $waited++) {
+            Start-Sleep -Milliseconds 250
+        }
+    }
+
     $downloads = $null
     $stage = $null
     $lock = $null
@@ -43,7 +88,10 @@
         $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($root)
         $runtime = Join-Path $root 'runtime'
         $closeFirst = 'Close buddy first, then run the install line again.'
-        if (Test-BuddyRunning $runtime) { $failure = $closeFirst; throw $failure }
+        if (Test-BuddyRunning $runtime) {
+            Stop-BuddyService $root $runtime
+            if (Test-BuddyRunning $runtime) { $failure = $closeFirst; throw $failure }
+        }
 
         $base = $env:BUDDY_RELEASE_BASE
         if (!$base) { $base = "https://github.com/ItsYaBoiEd/buddy/releases/download/v$([Uri]::EscapeDataString($version))/" }
@@ -118,15 +166,21 @@
                 $folder = [Environment]::GetFolderPath($place)
             }
             [void][IO.Directory]::CreateDirectory($folder)
-            $link = Join-Path $folder 'buddy.lnk'
-            $original = $null
-            if ([IO.File]::Exists($link)) { $original = [IO.File]::ReadAllBytes($link) }
-            $undoLinks.Push(@{ Path = $link; Bytes = $original })
-            $shortcut = $shell.CreateShortcut($link)
-            $shortcut.TargetPath = Join-Path $app 'buddy.cmd'
-            $shortcut.WorkingDirectory = $app
-            $shortcut.IconLocation = (Join-Path $runtime 'opencode.exe') + ',0'
-            $shortcut.Save()
+            foreach ($item in @(
+                @{ Name = 'buddy.lnk'; Arguments = '' },
+                @{ Name = 'Phone buddy.lnk'; Arguments = '--phone' }
+            )) {
+                $link = Join-Path $folder $item.Name
+                $original = $null
+                if ([IO.File]::Exists($link)) { $original = [IO.File]::ReadAllBytes($link) }
+                $undoLinks.Push(@{ Path = $link; Bytes = $original })
+                $shortcut = $shell.CreateShortcut($link)
+                $shortcut.TargetPath = Join-Path $app 'buddy.cmd'
+                if ($item.Arguments) { $shortcut.Arguments = $item.Arguments }
+                $shortcut.WorkingDirectory = $app
+                $shortcut.IconLocation = (Join-Path $runtime 'opencode.exe') + ',0'
+                $shortcut.Save()
+            }
         }
     } catch {
         # Undo only completed moves, in reverse order, including a half-finished pair.

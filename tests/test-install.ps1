@@ -78,12 +78,18 @@ function Assert-LaunchCleanup {
 function Check-Links {
     $shell = New-Object -ComObject WScript.Shell
     foreach ($place in 'Desktop', 'Programs') {
-        $file = Join-Path $env:BUDDY_TEST_SHORTCUT_DIR "$place\buddy.lnk"
-        Assert ([IO.File]::Exists($file)) "Missing shortcut $file."
-        $link = $shell.CreateShortcut($file)
-        Assert ($link.TargetPath -eq (Join-Path $root 'app\buddy.cmd')) "Bad $place target."
-        Assert ($link.WorkingDirectory -eq (Join-Path $root 'app')) "Bad $place working directory."
-        Assert (($link.IconLocation -replace ',\s*0$', ',0') -eq ((Join-Path $root 'runtime\opencode.exe') + ',0')) "Bad $place icon."
+        foreach ($item in @(
+            @{ Name = 'buddy.lnk'; Arguments = '' },
+            @{ Name = 'Phone buddy.lnk'; Arguments = '--phone' }
+        )) {
+            $file = Join-Path $env:BUDDY_TEST_SHORTCUT_DIR "$place\$($item.Name)"
+            Assert ([IO.File]::Exists($file)) "Missing shortcut $file."
+            $link = $shell.CreateShortcut($file)
+            Assert ($link.TargetPath -eq (Join-Path $root 'app\buddy.cmd')) "Bad $place $($item.Name) target."
+            Assert ($link.Arguments -eq $item.Arguments) "Bad $place $($item.Name) arguments."
+            Assert ($link.WorkingDirectory -eq (Join-Path $root 'app')) "Bad $place $($item.Name) working directory."
+            Assert (($link.IconLocation -replace ',\s*0$', ',0') -eq ((Join-Path $root 'runtime\opencode.exe') + ',0')) "Bad $place $($item.Name) icon."
+        }
     }
 }
 function Tree-Digests($path) {
@@ -112,7 +118,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $fixtures 'app') -Destination $repo -Recurse
     Copy-Item -LiteralPath (Join-Path $project 'app/buddy.sh') -Destination (Join-Path $repo 'app')
     $launcherText = Read-ShellScript (Join-Path $repo 'app/buddy.sh')
-    foreach ($flag in '--setup', '--phone', '--autostart', '--uninstall', '--standalone', '--continue') {
+    foreach ($flag in '--setup', '--phone', '--autostart', '--uninstall', '--continue') {
         Assert ($launcherText.Contains($flag)) "Missing $flag in buddy.sh."
     }
     $stop = [regex]::Match($launcherText, '(?ms)^stop_buddy\(\) \{\n(.*?)^\}$').Groups[1].Value
@@ -124,8 +130,9 @@ try {
     Assert ($launcherText -cmatch '(?ms)^    --uninstall\).*?^        stop_buddy uninstall\n        update_bashrc remove$') 'Linux uninstall must stop buddy before removal.'
     $setup = $launcherText.IndexOf('"$root/pwsh/pwsh" -NoProfile')
     $launchStop = $launcherText.IndexOf("`nstop_buddy launch`n")
-    $sessionCheck = $launcherText.IndexOf('"$opencode" session list --standalone')
+    $sessionCheck = $launcherText.IndexOf('"$opencode" session list >')
     Assert ($setup -ge 0 -and $launchStop -gt $setup -and $sessionCheck -gt $launchStop) 'Linux launch must stop buddy after optional setup and before checking sessions.'
+    Assert (!$launcherText.Contains('--standalone')) 'Linux launch must use the shared background service so the phone stays connected.'
     $selector = '-u "$(id -u)" -f -- "$process_pattern"'
     Assert ($stop.Contains('process_pattern="(^|[[:space:]])${pattern}([[:space:]]|$)"') -and
         $stop.Contains("if pgrep $selector")) 'Linux stop must check this user and runtime path.'

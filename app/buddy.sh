@@ -42,8 +42,12 @@ BUDDY_SSH
 )
 
 stop_buddy() {
-    local mode=$1 pattern process_pattern waited
-    pattern=$(printf '%s' "$root/runtime/opencode" | sed 's/[][\.^$*+?(){}|\\]/\\&/g')
+    local mode=$1 target pattern process_pattern waited
+    target="$root/runtime/opencode"
+    # A local launch closes only the interactive client on the work folder. The shared
+    # background service stays up so the phone keeps its connection.
+    if [[ $mode == launch ]]; then target="$root/runtime/opencode $root/work"; fi
+    pattern=$(printf '%s' "$target" | sed 's/[][\.^$*+?(){}|\\]/\\&/g')
     process_pattern="(^|[[:space:]])${pattern}([[:space:]]|$)"
     for ((waited=0; ; waited++)); do
         if pgrep -u "$(id -u)" -f -- "$process_pattern" >/dev/null; then
@@ -75,8 +79,11 @@ stop_buddy() {
 
 case ${1:-} in
     --phone)
-        echo 'On a server, buddy is already reachable from anywhere: in Termius, add this server with your key and tap it.'
-        exit 0 ;;
+        if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/phone.ps1 || ! -f $root/runtime/opencode ]]; then
+            echo "buddy isn't installed properly: run the install line again." >&2
+            exit 1
+        fi
+        exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/phone.ps1" "${@:2}" ;;
     --autostart)
         case ${2:-} in
             on|off) update_bashrc "$2" ;;
@@ -124,10 +131,10 @@ if [[ ${1:-} == --setup || ! -f $XDG_CONFIG_HOME/opencode/opencode.json ]]; then
 fi
 stop_buddy launch
 cd -- "$root/work"
-args=("$root/work" --standalone)
+args=("$root/work")
 sessions=$(mktemp -- "$TMPDIR/buddy-sessions.XXXXXXXX")
 trap 'rm -f -- "$sessions"' EXIT
-if "$opencode" session list --standalone > "$sessions" 2>/dev/null && grep -q '^ses_' "$sessions"; then
+if "$opencode" session list > "$sessions" 2>/dev/null && grep -q '^ses_' "$sessions"; then
     args+=(--continue)
 fi
 rm -f -- "$sessions"
