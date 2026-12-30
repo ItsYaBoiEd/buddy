@@ -25,10 +25,16 @@ $homeDir = Join-Path ([IO.Path]::GetFullPath($root)) 'home'
 $configDir = [IO.Path]::Combine($homeDir, 'config', 'opencode')
 $settingsFile = Join-Path $homeDir 'buddy-settings.json'
 $installedKey = Join-Path $configDir 'key.txt'
+$protectedKey = Join-Path $configDir 'key.dpapi'
+$installedSearchKey = Join-Path $configDir 'keenable-key.txt'
+$protectedSearchKey = Join-Path $configDir 'keenable-key.dpapi'
+$usesDpapi = -not $serverSetup
 $profileDir = Join-Path $PSScriptRoot 'profile'
 $levels = @('chat', 'ask', 'full')
 $utf8 = New-Object Text.UTF8Encoding($false)
 $invalidSearchKey = "That doesn't look like a Keenable key (they start with keen_). Try again or press Enter to skip."
+. (Join-Path $PSScriptRoot 'secrets.ps1')
+. (Join-Path $PSScriptRoot 'chatstore.ps1')
 
 function Read-Choice([string]$Prompt, [int]$Count, [int]$Default = 0) {
     if ($Default) { $Prompt += " [$Default]" }
@@ -316,6 +322,12 @@ try {
             $Provider = $saved.provider
             $BaseUrl = $saved.baseURL
             $Model = $saved.model
+        } else {
+            Write-Host 'Before you start:'
+            Write-Host '- Your chats are saved on this computer; you choose how long below.'
+            Write-Host '- Messages go to the AI provider you pick; buddy never sees them.'
+            Write-Host '- Phone buddy lets your phone use the same buddy and chats while this computer is on and awake; turn it off with buddy --phone off.'
+            Write-Host '- Free tiers are limited; paid use is between you and your provider.'
         }
         $next = 'service'
     }
@@ -386,8 +398,13 @@ try {
                     $Model = ''
                 }
             }
-            if (-not $apiKey -and $saved -and $BaseUrl.TrimEnd('/') -ceq $saved.baseURL.TrimEnd('/') -and [IO.File]::Exists($installedKey)) {
-                $apiKey = [IO.File]::ReadAllText($installedKey)
+            if (-not $apiKey -and $saved -and $BaseUrl.TrimEnd('/') -ceq $saved.baseURL.TrimEnd('/')) {
+                if ($usesDpapi) {
+                    if ([IO.File]::Exists($protectedKey)) { $apiKey = Read-BuddySecret $protectedKey }
+                    elseif ([IO.File]::Exists($installedKey)) { $apiKey = [IO.File]::ReadAllText($installedKey) }
+                } elseif ([IO.File]::Exists($installedKey)) {
+                    $apiKey = [IO.File]::ReadAllText($installedKey)
+                }
             }
             $next = 'keyAndModel'
         }
@@ -446,11 +463,27 @@ try {
         if ($next -eq 'quit') { exit 1 }
     }
 
+    $retention = if ($saved -and $saved.PSObject.Properties['retention'] -and $saved.retention) { [string]$saved.retention } else { 'keep' }
+    $phoneAutostart = [bool]($saved -and $saved.PSObject.Properties['phoneAutostart'] -and $saved.phoneAutostart)
     if (-not $NonInteractive) {
         Write-Host ((Get-LevelText (Join-Path $profileDir 'levels.txt')).TrimEnd([char[]]"`r`n"))
         $default = [array]::IndexOf($levels, [string]$saved.level) + 1
         if (-not $default) { $default = 2 }
         $Level = $levels[(Read-Choice 'Freedom level' 3 $default) - 1]
+        Write-Host 'Chat history is saved on this computer so you can come back to it. How long should buddy keep it?'
+        Write-Host '1 keep chats until I clear them (default)'
+        Write-Host '2 clear chats older than 7 days automatically'
+        Write-Host '3 clear chats older than 30 days automatically'
+        Write-Host '4 clear chats every time buddy closes'
+        $currentRetention = switch ($retention) { '7' { 2 } '30' { 3 } 'close' { 4 } default { 1 } }
+        $retention = @('keep', '7', '30', 'close')[(Read-Choice 'Chat history' 4 $currentRetention) - 1]
+        if (-not $serverSetup) {
+            Write-Host 'Start Phone buddy automatically when you sign in to Windows?'
+            Write-Host '1 no, start it only when I open buddy or ask (default)'
+            Write-Host '2 yes, restart it when I sign in'
+            $currentStart = if ($phoneAutostart) { 2 } else { 1 }
+            $phoneAutostart = (Read-Choice 'Phone buddy at login' 2 $currentStart) -eq 2
+        }
     }
     $Level = $Level.ToLowerInvariant()
     if ($skipped) {
@@ -484,11 +517,12 @@ try {
     } else {
         Get-ProviderModels $matchedPreset
     }
+    $apiKeyRef = if ($usesDpapi) { '{env:BUDDY_API_KEY}' } else { '{file:key.txt}' }
     $config = [ordered]@{
         model = 'buddy/chat'
         providers = @{buddy = @{
             package = '@opencode/ai/providers/openai-compatible'
-            settings = @{baseURL = $BaseUrl; apiKey = '{file:key.txt}'}
+            settings = @{baseURL = $BaseUrl; apiKey = $apiKeyRef}
             models = $modelMap
         }}
         permissions = @($rules)
@@ -501,7 +535,7 @@ try {
     if ($null -ne $matchedPreset.toolOutputBytes) {
         $config.tool_output = @{max_bytes = $matchedPreset.toolOutputBytes}
     }
-    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled}
+    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart}
     $null = [IO.Directory]::CreateDirectory($configDir)
     if ($serverSetup) {
         $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
@@ -513,21 +547,35 @@ try {
     if (-not [IO.File]::Exists($agents)) {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))
     }
-    Save-File $installedKey ($utf8.GetBytes($apiKey)) -Private
+    if ($usesDpapi) {
+        Write-BuddySecret $protectedKey $apiKey
+        if ([IO.File]::Exists($installedKey)) { [IO.File]::Delete($installedKey) }
+    } else {
+        Save-File $installedKey ($utf8.GetBytes($apiKey)) -Private
+    }
     Save-File $settingsFile ($utf8.GetBytes((ConvertTo-Json $settings)))
-    $searchKeyPath = Join-Path $configDir 'keenable-key.txt'
-    if ($searchKey -ceq 'clear') {
-        [IO.File]::Delete($searchKeyPath)
+    if ($usesDpapi) {
+        if ($searchKey -ceq 'clear') {
+            if ([IO.File]::Exists($protectedSearchKey)) { [IO.File]::Delete($protectedSearchKey) }
+            if ([IO.File]::Exists($installedSearchKey)) { [IO.File]::Delete($installedSearchKey) }
+        } elseif ($searchKey) {
+            Write-BuddySecret $protectedSearchKey $searchKey
+            if ([IO.File]::Exists($installedSearchKey)) { [IO.File]::Delete($installedSearchKey) }
+        }
+    } elseif ($searchKey -ceq 'clear') {
+        [IO.File]::Delete($installedSearchKey)
     } elseif ($searchKey) {
-        Save-File $searchKeyPath ($utf8.GetBytes($searchKey)) -Private
+        Save-File $installedSearchKey ($utf8.GetBytes($searchKey)) -Private
     }
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
+    Set-BuddyPhoneAutostart $root $phoneAutostart
     Invoke-PhoneSetup
     if (-not $NonInteractive) {
         if ($skipped) { Write-Host 'No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.' }
         Write-Host 'What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".'
         Write-Host 'Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.'
         Write-Host 'Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.'
+        Write-Host 'Change any of this later with buddy --settings (history, phone at login), buddy --privacy or buddy --setup (key, freedom).'
         Write-Host 'Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF'
     }
     if ($config.providers.buddy.models.get_Count() -gt 1) {

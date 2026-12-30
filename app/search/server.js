@@ -5,6 +5,8 @@ const api = "https://api.keenable.ai"
 const busy = "Search is busy right now. Try again in a minute, or add a free Keenable key with buddy --setup."
 
 function connection(keyFile) {
+  const fromEnv = (process.env.BUDDY_KEENABLE_KEY ?? "").trimEnd()
+  if (fromEnv.startsWith("keen_")) return { origin: api, key: fromEnv }
   try {
     const value = readFileSync(keyFile, "utf8").trimEnd()
     return { origin: api, key: value.startsWith("keen_") ? value : null }

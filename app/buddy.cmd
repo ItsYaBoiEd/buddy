@@ -1,5 +1,8 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
+if /i "%~1"=="--help" goto help
+if /i "%~1"=="-h" goto help
+set "ERRORLEVEL="
 if not defined BUDDY_HOME set "BUDDY_HOME=%LOCALAPPDATA%\buddy"
 for %%I in ("%BUDDY_HOME%") do set "BUDDY_HOME=%%~fI"
 if not exist "%BUDDY_HOME%\runtime\opencode.exe" (
@@ -7,7 +10,7 @@ if not exist "%BUDDY_HOME%\runtime\opencode.exe" (
     exit /b 1
 )
 
-for %%V in (OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_DB OPENCODE_TEST_HOME OPENCODE_PASSWORD) do set "%%V="
+for %%V in (OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG_DIR OPENCODE_DB OPENCODE_TEST_HOME OPENCODE_PASSWORD BUDDY_API_KEY BUDDY_KEENABLE_KEY) do set "%%V="
 for /f "tokens=1 delims==" %%V in ('set OPENCODE_SERVER 2^>nul') do set "%%V="
 set "OPENCODE_CONFIG=%~dp0search.json"
 set "XDG_CONFIG_HOME=%BUDDY_HOME%\home\config"
@@ -25,6 +28,11 @@ for %%D in ("%XDG_CONFIG_HOME%\opencode" "%XDG_DATA_HOME%" "%XDG_CACHE_HOME%" "%
 )
 
 if /i "%~1"=="--phone" goto phone
+if /i "%~1"=="--privacy" goto privacy
+if /i "%~1"=="--clear-chats" goto clearchats
+if /i "%~1"=="--export-chats" goto exportchats
+if /i "%~1"=="--settings" goto settings
+if /i "%~1"=="--doctor" goto doctor
 if /i "%~1"=="--setup" goto setup
 if exist "%XDG_CONFIG_HOME%\opencode\opencode.json" goto launch
 :setup
@@ -33,19 +41,37 @@ if errorlevel 1 exit /b 1
 :launch
 cd /d "%BUDDY_HOME%\work" || exit /b 1
 set "PWD=%BUDDY_HOME%\work"
-set "ERRORLEVEL="
-set "BUDDY_CONTINUE_ARG="
-set "RANDOM="
-:sessionFile
-set "BUDDY_SESSION_LIST=%TEMP%\buddy-sessions-%RANDOM%%RANDOM%.txt"
-if exist "%BUDDY_SESSION_LIST%" goto sessionFile
-"%BUDDY_HOME%\runtime\opencode.exe" session list >"%BUDDY_SESSION_LIST%" 2>nul
-if %errorlevel% equ 0 (
-    "%SystemRoot%\System32\findstr.exe" /b /c:"ses_" "%BUDDY_SESSION_LIST%" >nul && set "BUDDY_CONTINUE_ARG=--continue"
-)
-if exist "%BUDDY_SESSION_LIST%" del /q "%BUDDY_SESSION_LIST%"
-"%BUDDY_HOME%\runtime\opencode.exe" "%BUDDY_HOME%\work" %BUDDY_CONTINUE_ARG%
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch.ps1"
 exit /b %errorlevel%
 :phone
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0phone.ps1" %2
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0phone.ps1" %2
 exit /b %errorlevel%
+:privacy
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" show
+exit /b %errorlevel%
+:clearchats
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" clear %2 %3
+exit /b %errorlevel%
+:exportchats
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" export
+exit /b %errorlevel%
+:settings
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" settings
+exit /b %errorlevel%
+:doctor
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0doctor.ps1"
+exit /b %errorlevel%
+:help
+echo buddy commands:
+echo   buddy                  open buddy (first run starts setup)
+echo   buddy --phone          pair a phone or get a new one-time QR and link
+echo   buddy --phone start    start the background service without a new link
+echo   buddy --phone off      turn phone access off
+echo   buddy --privacy        show what is stored, where, and your history setting
+echo   buddy --clear-chats    delete chats now (add days, or yes, to skip the question)
+echo   buddy --export-chats   export sanitized chat copies
+echo   buddy --settings       change chat history and phone-at-login
+echo   buddy --setup          change provider, key, freedom or search key
+echo   buddy --doctor         check buddy is healthy
+echo   buddy --help           show this list
+exit /b 0

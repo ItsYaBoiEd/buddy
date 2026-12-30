@@ -84,6 +84,35 @@ case ${1:-} in
             exit 1
         fi
         exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/phone.ps1" "${@:2}" ;;
+    --privacy|--clear-chats|--export-chats|--settings|--doctor)
+        if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/privacy.ps1 || ! -f $root/runtime/opencode ]]; then
+            echo "buddy isn't installed properly: run the install line again." >&2
+            exit 1
+        fi
+        action=${1#--}
+        if [[ $action == doctor ]]; then exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/doctor.ps1"; fi
+        case $action in
+            privacy) mapped=show ;;
+            clear-chats) mapped=clear ;;
+            export-chats) mapped=export ;;
+            settings) mapped=settings ;;
+        esac
+        shift
+        exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" "$mapped" "$@" ;;
+    --help|-h)
+        echo 'buddy commands:'
+        echo '  buddy                  open buddy (first run starts setup)'
+        echo '  buddy --phone          pair a phone or get a new one-time QR and link'
+        echo '  buddy --phone start    start the background service without a new link'
+        echo '  buddy --phone off      turn phone access off'
+        echo '  buddy --privacy        show what is stored, where, and your history setting'
+        echo '  buddy --clear-chats    delete chats now (add days, or yes, to skip the question)'
+        echo '  buddy --export-chats   export sanitized chat copies'
+        echo '  buddy --settings       change chat history and phone-at-login'
+        echo '  buddy --setup          change provider, key, freedom or search key'
+        echo '  buddy --doctor         check buddy is healthy'
+        echo '  buddy --help           show this list'
+        exit 0 ;;
     --autostart)
         case ${2:-} in
             on|off) update_bashrc "$2" ;;

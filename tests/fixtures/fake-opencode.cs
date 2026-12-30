@@ -16,7 +16,9 @@ class FakeOpencode
                 name.StartsWith("XDG_", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("TEMP", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("TMP", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("PWD", StringComparison.OrdinalIgnoreCase))
+                name.Equals("PWD", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("BUDDY_API_KEY", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("BUDDY_KEENABLE_KEY", StringComparison.OrdinalIgnoreCase))
             {
                 env[name] = (string)item.Value;
             }
@@ -24,6 +26,17 @@ class FakeOpencode
         var capture = new { args, cwd = Environment.CurrentDirectory, env };
         string captureFile = Environment.GetEnvironmentVariable("BUDDY_TEST_CAPTURE");
         string json = new JavaScriptSerializer().Serialize(capture);
+        if (args.Length > 1 && args[0] == "session" && args[1] == "delete")
+        {
+            File.AppendAllText(captureFile + ".deletes", json + "\n");
+            return 0;
+        }
+        if (args.Length > 1 && args[0] == "session" && args[1] == "export")
+        {
+            File.AppendAllText(captureFile + ".exports", json + "\n");
+            Console.WriteLine("{\"session\":\"exported\"}");
+            return 0;
+        }
         if (args.Length > 0 && args[0] == "pair")
         {
             File.WriteAllText(captureFile, json);

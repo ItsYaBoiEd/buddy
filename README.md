@@ -20,6 +20,16 @@ No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
 
 Your PC has to be on, awake and online while you use buddy from your phone. Your phone and your PC talk to the same buddy, so chats and settings are shared.
 
+## Before you start (the short rundown)
+
+- **Chats stay on this computer.** They are saved in your buddy folder so you can come back to them; in setup you choose whether to keep them until you clear them, auto-clear after 7 or 30 days, or clear every time buddy closes. `buddy --clear-chats` clears them now; clearing chats never deletes files buddy made in its `work` folder.
+- **Messages go to the AI provider you pick.** buddy never sees them. Free tiers often say prompts may be used to improve their products; paid plans usually differ — check your provider's page.
+- **Your key is yours.** On Windows your AI key and web-search key are protected with Windows DPAPI (`key.dpapi` / `keenable-key.dpapi`) and decrypted only when buddy starts, into the buddy process and its phone service. On Linux they are private `chmod 600` files. Never share or sync your buddy folder or keys.
+- **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
+- **Freedom levels:** Chat and search only; Ask first (default — asks before anything outside its folder); Full freedom (can do anything your Windows account can). You can change this later with `buddy --setup`.
+- **Free tiers are limited.** Heavy use hits limits; paid use is between you and your provider. Use a free/prepaid key or set a spend limit on your provider account.
+- **Uninstall** turns Phone buddy off first, then asks whether to keep your chats/settings or erase everything.
+
 ## What setup asks
 
 **1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them.
@@ -53,11 +63,16 @@ now** in the service menu to finish without a key, then add one later with the `
   anything outside it (you pick Allow once, Always allow or Reject).
 - **Full freedom**: buddy can do anything you could do on this PC, without asking.
 
-**4. Optional Keenable key for web search.** Press Enter to skip this step or keep your current search key.
+**4. Privacy and housekeeping.**
+- **Chat history:** keep chats until I clear them (default), clear chats older than 7 days, clear older than 30 days, or clear every time buddy closes.
+- **Phone buddy at login:** no (default) or yes — restarts the phone service when you sign in to Windows.
+
+**5. Optional Keenable key for web search.** Press Enter to skip this step or keep your current search key.
 For a bigger allowance, paste a free key here. It's hidden while you type. Type `clear` to remove a saved key.
 You can get a key without a card at [Keenable](https://keenable.ai).
 
-You can change any of these later: paste `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --setup` into PowerShell.
+You can change any of these later with `buddy --setup` (provider, key, freedom, search key), `buddy --settings` (history
+and phone at login) or `buddy --privacy` (see what is stored and where).
 
 ## Phone buddy
 
@@ -87,6 +102,22 @@ Type `/models` to switch models at any time. The **Phone buddy** icon on your de
 need one — click it anytime. Your chats stay in your buddy folder on this computer; the AI provider sees the messages
 you send, and buddy never sends them anywhere else. Having trouble? Ask in the DevHub Discord — a direct line to
 buddy's maker: https://discord.gg/3uSVKsGfNF
+
+## Everyday commands
+
+Run these from PowerShell with `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" <command>` (or `buddy <command>` on a Linux
+server):
+
+| Command | What it does |
+|---|---|
+| `buddy --privacy` | Show where chats/keys live, your history setting, key protection and phone state. |
+| `buddy --clear-chats` | Delete chats now (asks first; add a number of days to clear older chats, or `yes` to skip the question). |
+| `buddy --export-chats` | Save sanitized JSON copies of your chats to the `exports` folder. |
+| `buddy --settings` | Change chat-history retention or phone-at-login. |
+| `buddy --doctor` | Quick check: runtime, setup, key, disk space, phone state, with a help link. |
+| `buddy --phone` | Pair a phone or get a new one-time QR/link; `--phone start` starts the service quietly; `--phone off` turns it off. |
+| `buddy --setup` | Change provider, key, freedom level or search key (your saved choices are the defaults). |
+| `buddy --help` | Show the command list. |
 
 ## Ideas to make it your own
 
@@ -136,6 +167,12 @@ stop that. Run `buddy --phone off` to turn phone access off. Run `buddy --uninst
 
 - Your chats stay in your buddy folder on this computer; they go only to the AI service you picked, under that
   service's own terms. buddy never sees them.
+- Chat history lives in `%LOCALAPPDATA%\buddy\home` (Linux: `~/.local/share/buddy/home`) and obeys your retention
+  setting. `buddy --privacy` shows it; `buddy --clear-chats` clears it; `buddy --export-chats` exports sanitized copies.
+- On Windows your AI and search keys are encrypted with Windows DPAPI in `key.dpapi` and `keenable-key.dpapi` and are
+  decrypted only for the buddy process when it starts (never written to config in plain text). On Linux they are
+  private files readable only by your account. Backups of the buddy folder keep chats/settings; on a different Windows
+  account or PC, re-enter the keys with `--setup`.
 - Web searches go to Keenable, with Tavily's free search as backup. Keenable keeps search logs under its own terms.
   Search is free with no key needed. Each internet connection gets about 1,000 searches an hour and up to 10 a second,
   shared with everyone on that connection. Use `--setup` to add an optional free key for 100,000 searches a month

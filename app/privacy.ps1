@@ -1,0 +1,140 @@
+[CmdletBinding()]
+param(
+    [Parameter(Position = 0)][string]$Action = 'show',
+    [Parameter(Position = 1)][string]$Extra,
+    [Parameter(Position = 2)][string]$Confirm,
+    [switch]$Yes,
+    [int]$Days = 0
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+. (Join-Path $PSScriptRoot 'secrets.ps1')
+. (Join-Path $PSScriptRoot 'chatstore.ps1')
+$root = Get-BuddyRoot
+$configDir = Initialize-BuddyRuntimeEnv $root
+Import-BuddySecretsEnv $configDir
+
+$actionName = ([string]$Action).ToLowerInvariant()
+if ($actionName -eq 'privacy') { $actionName = 'show' }
+if ($Extra -ieq 'yes') { $Yes = $true }
+elseif ($Extra -match '^\d+$') {
+    [void][int]::TryParse($Extra, [ref]$Days)
+    if ($Confirm -ieq 'yes') { $Yes = $true }
+}
+
+function Read-PrivacyChoice([string]$Prompt, [int]$Count, [int]$Default = 0) {
+    if ($Default) { $Prompt += " [$Default]" }
+    while ($true) {
+        $answer = Read-Host $Prompt
+        if ($answer -eq '' -and $Default) { return $Default }
+        $number = 0
+        if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $Count) { return $number }
+        Write-Host "Enter a number from 1 to $Count."
+    }
+}
+
+function Show-PrivacySummary {
+    $settings = Read-BuddySettings $root
+    $retention = if ($settings.Contains('retention') -and $settings.retention) { [string]$settings.retention } else { 'keep' }
+    $autostart = if ($settings.Contains('phoneAutostart') -and $settings.phoneAutostart) { $true } else { $false }
+    $dpapi = Test-BuddyDpapi
+    $keyProtected = [IO.Path]::Combine($configDir, 'key.dpapi')
+    $keyPlain = [IO.Path]::Combine($configDir, 'key.txt')
+    $searchProtected = [IO.Path]::Combine($configDir, 'keenable-key.dpapi')
+    $searchPlain = [IO.Path]::Combine($configDir, 'keenable-key.txt')
+    if ($dpapi) {
+        if ([IO.File]::Exists($keyProtected)) { $keyState = 'Protected with Windows DPAPI (key.dpapi)' }
+        elseif ([IO.File]::Exists($keyPlain)) { $keyState = 'Plain key.txt - run buddy --setup to protect it' }
+        else { $keyState = 'Not set (run buddy --setup)' }
+        if ([IO.File]::Exists($searchProtected)) { $searchState = 'Saved (protected with Windows DPAPI)' }
+        elseif ([IO.File]::Exists($searchPlain)) { $searchState = 'Plain keenable-key.txt - run buddy --setup to protect it' }
+        else { $searchState = 'Not set (free public search is used)' }
+    } else {
+        $keyState = if ([IO.File]::Exists($keyPlain)) { 'Saved in key.txt (mode 600)' } else { 'Not set (run buddy --setup)' }
+        $searchState = if ([IO.File]::Exists($searchPlain)) { 'Saved in keenable-key.txt (mode 600)' } else { 'Not set (free public search is used)' }
+    }
+    $phoneOn = [IO.File]::Exists([IO.Path]::Combine($root, 'home', 'phone.json'))
+    Write-Host "buddy data folder: $root"
+    Write-Host "Chat history: $(Get-BuddyRetentionLabel $retention)"
+    Write-Host "Chats are stored inside that folder on this computer. Clearing chats does not delete files buddy made in work."
+    Write-Host "AI key: $keyState"
+    Write-Host "Web search key: $searchState"
+    Write-Host "Phone buddy: $(if ($phoneOn) { 'On (turn off with: buddy --phone off)' } else { 'Off (pair with: buddy --phone)' })"
+    Write-Host "Phone buddy starts at login: $(if ($autostart) { 'Yes' } else { 'No' })"
+    Write-Host ''
+    Write-Host 'Other commands:'
+    Write-Host '  buddy --clear-chats [days|yes]   delete chats now (asks first unless yes)'
+    Write-Host '  buddy --export-chats             save sanitized copies to the exports folder'
+    Write-Host '  buddy --settings                 change history retention or phone start at login'
+    Write-Host '  buddy --doctor                   check buddy is healthy'
+}
+
+switch ($actionName) {
+    'show' {
+        Show-PrivacySummary
+    }
+    'clear' {
+        $sessions = @(Get-BuddySessions $root)
+        if ($Days -le 0) { $target = @(Select-BuddySessionsToClear $sessions -All) }
+        else { $target = @(Select-BuddySessionsToClear $sessions -Days $Days) }
+        if ($sessions.Count -eq 0) { Write-Host 'No chats to clear.'; exit 0 }
+        if ($target.Count -eq 0) { Write-Host "No chats older than $Days days."; exit 0 }
+        if (-not $Yes) {
+            $answer = Read-Host "Delete $($target.Count) chat(s)? This cannot be undone. (y/N)"
+            if ($answer.Trim() -notin 'y', 'yes') { Write-Host 'Nothing was deleted.'; exit 0 }
+        }
+        $deleted = Clear-BuddySessions $root $target
+        Write-Host "Cleared $deleted chat(s). Files in buddy's work folder were not touched."
+    }
+    'export' {
+        $sessions = @(Get-BuddySessions $root)
+        if ($sessions.Count -eq 0) { Write-Host 'No chats to export.'; exit 0 }
+        $folder = [IO.Path]::Combine($root, 'exports')
+        if (-not [IO.Directory]::Exists($folder)) { $null = [IO.Directory]::CreateDirectory($folder) }
+        $count = 0
+        foreach ($session in $sessions) {
+            if (-not $session.id) { continue }
+            $result = Invoke-BuddyOpenCode $root @('session', 'export', '--standalone', '--sanitize', ([string]$session.id))
+            if ($result.Code -eq 0) {
+                [IO.File]::WriteAllLines([IO.Path]::Combine($folder, ([string]$session.id + '.json')), [string[]]$result.Output)
+                $count++
+            }
+        }
+        Write-Host "Exported $count chat(s) to $folder"
+    }
+    'settings' {
+        while ($true) {
+            $settings = Read-BuddySettings $root
+            $retention = if ($settings.Contains('retention') -and $settings.retention) { [string]$settings.retention } else { 'keep' }
+            $autostart = if ($settings.Contains('phoneAutostart') -and $settings.phoneAutostart) { $true } else { $false }
+            Write-Host 'Settings:'
+            Write-Host "1 Chat history: $(Get-BuddyRetentionLabel $retention)"
+            Write-Host "2 Phone buddy at login: $(if ($autostart) { 'yes' } else { 'no' })"
+            Write-Host '3 Done'
+            $choice = Read-PrivacyChoice 'Choice' 3 3
+            if ($choice -eq 3) { break }
+            if ($choice -eq 1) {
+                Write-Host '1 keep chats until I clear them (default)'
+                Write-Host '2 clear chats older than 7 days automatically'
+                Write-Host '3 clear chats older than 30 days automatically'
+                Write-Host '4 clear chats every time buddy closes'
+                $current = switch ($retention) { '7' { 2 } '30' { 3 } 'close' { 4 } default { 1 } }
+                $settings['retention'] = @('keep', '7', '30', 'close')[(Read-PrivacyChoice 'Chat history' 4 $current) - 1]
+                Save-BuddySettings $root $settings
+                Write-Host "Chat history: $(Get-BuddyRetentionLabel $settings['retention'])"
+            } elseif ($choice -eq 2) {
+                $settings['phoneAutostart'] = -not $autostart
+                Save-BuddySettings $root $settings
+                Set-BuddyPhoneAutostart $root ([bool]$settings['phoneAutostart'])
+                Write-Host "Phone buddy at login: $(if ($settings['phoneAutostart']) { 'yes' } else { 'no' })"
+            }
+        }
+    }
+    default {
+        Write-Host 'Use: buddy --privacy | --clear-chats [days|yes] | --export-chats | --settings'
+        exit 1
+    }
+}
+exit 0

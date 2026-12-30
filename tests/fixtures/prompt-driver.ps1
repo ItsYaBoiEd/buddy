@@ -1,4 +1,4 @@
-param([string]$Script, [string]$AnswersFile)
+param([string]$Script, [string]$AnswersFile, [Parameter(ValueFromRemainingArguments = $true)][string[]]$ExtraArgs)
 $answers = [Collections.Queue]::new()
 foreach ($answer in (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($AnswersFile)))) {
     $answers.Enqueue($answer)
@@ -14,5 +14,5 @@ function Read-Host([string]$Prompt, [switch]$AsSecureString) {
     }
     return $value
 }
-& $Script
+if ($ExtraArgs -and $ExtraArgs.Count -gt 0) { & $Script @ExtraArgs } else { & $Script }
 exit $LASTEXITCODE

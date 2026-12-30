@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+. (Join-Path $PSScriptRoot 'secrets.ps1')
 
 function Resolve-BuddyRoot {
     if ($Root) { return [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') }
@@ -40,6 +41,7 @@ if ($Off -or $Action -ieq 'off') {
         $env:OPENCODE_DISABLE_CLAUDE_CODE = '1'
         $env:OPENCODE_DISABLE_AUTOUPDATE = '1'
         $env:OPENCODE_DISABLE_FREE_MODELS = '1'
+        Import-BuddySecretsEnv $configDir
         & $exe service stop *> $null
     }
     foreach ($file in $markerFile, $serviceFile) {
@@ -82,6 +84,7 @@ if ($serverSetup) {
 foreach ($dir in $configDir, $env:XDG_DATA_HOME, $env:XDG_CACHE_HOME, $env:XDG_STATE_HOME, $env:TMPDIR, $env:TEMP, $workDir) {
     if ($dir -and -not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
 }
+Import-BuddySecretsEnv $configDir
 Set-Location -LiteralPath $workDir
 $env:PWD = $workDir
 
