@@ -94,6 +94,10 @@ try {
         Remove-Installation
     }
     if ($prompted -and $EraseChats) { Write-Host "Removed your chats, settings and buddy's folder." }
+    elseif ($PSScriptRoot -ine $tempDir) {
+        if ($EraseChats) { Write-Host 'Everything removed.' }
+        else { Write-Host 'buddy is removed. Your chats and settings were kept.' }
+    }
 } catch {
     Write-Host $_.Exception.Message
     exit 1

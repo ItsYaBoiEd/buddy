@@ -90,7 +90,7 @@ if ($Start -or $Action -ieq 'start') {
     exit $LASTEXITCODE
 }
 
-Write-Host 'Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone.'
+Write-Host 'Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone. Same AI and same chats will appear on your phone - no second setup needed.'
 # Start the service on its own first so it never inherits an installer or caller output pipe.
 $null = & $exe service start 2>$null | Out-Null
 $redirected = $false
@@ -155,7 +155,7 @@ if ($code -ne 0) {
 }
 if (-not [IO.Directory]::Exists($homeDir)) { $null = [IO.Directory]::CreateDirectory($homeDir) }
 [IO.File]::WriteAllText($markerFile, '{"on":true}')
-Write-Host 'Phone buddy is on. Each link works once and expires in 5 minutes.'
+Write-Host 'Phone buddy is on. Your phone uses the same buddy and key as your PC; each link works once and expires in 5 minutes.'
 Write-Host 'For a new link, open Phone buddy on your desktop or run buddy --phone.'
 Write-Host 'To turn phone access off, run buddy --phone off.'
 exit 0

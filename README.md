@@ -13,7 +13,7 @@ buddy is a small, ready-made baseline setup of [opencode](https://github.com/ano
    irm https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.ps1 | iex
    ```
 
-3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone.
+3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone. Type anything in buddy to start, or `/models` to switch models.
 4. Install the **OpenCode** app on your phone, then scan the QR code (or open the link on your phone). It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
 
 No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
@@ -22,10 +22,15 @@ Your PC has to be on, awake and online while you use buddy from your phone. Your
 
 ## What setup asks
 
-**1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them. Some
-places to get one (the models shown are only examples; which one you pick, and what it costs, is up to you):
+**1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them.
+**New to this? Pick OpenRouter (free models) or dl.new (free DeepSeek, no card).** Both start free in under a minute:
+choose the preset, open its link, create a key and paste it in.
 
-| Service | Free offer (checked 30 December 2026) | Get a key |
+The table shows each service's free offer (checked 30 December 2026). **These are free to start, not unlimited: heavy
+use will hit their limits.** Check the provider's page before relying on one. For current free options or setup help,
+join the DevHub Discord — it is a direct line to buddy's maker: https://discord.gg/3uSVKsGfNF
+
+| Service | Free tier (as of 30 December 2026) | Get a key |
 |---|---|---|
 | OpenRouter | 25+ free models; 50 requests/day, 20/min (1,000/day after $10 credit); no card | https://openrouter.ai/settings/keys |
 | Google AI Studio (Gemini API) | Free tier on selected models (e.g. `gemini-3.8-flash`); free-tier prompts may be used to improve Google's products | https://aistudio.google.com/apikey |
@@ -36,10 +41,11 @@ places to get one (the models shown are only examples; which one you pick, and w
 | Refuseless | Paid, cheap per use (no free tier claimed) | https://refuseless.com |
 
 Each row is a preset in setup: pick one, open its link, create a key and paste it in. Or pick **Other** and type
-any service's address, key and model name. Limits and offers change quickly; check the provider's own page before
-relying on one. For what's free right now, join the DevHub Discord: https://discord.gg/3uSVKsGfNF
+any service's address, key and model name.
 
-**2. Your key.** Paste it; it's hidden while you type and stays on your PC.
+**2. Your key.** Paste it; it's hidden while you type and stays on your PC. Setup checks it with the provider before
+finishing and says whether the key was accepted or what went wrong. **Just want to look around first?** Pick **Skip for
+now** in the service menu to finish without a key, then add one later with the `--setup` command below.
 
 **3. How much freedom buddy gets.**
 - **Chat and search only**: buddy talks and searches the web, and can't touch your PC.
@@ -55,8 +61,9 @@ You can change any of these later: paste `& "$env:LOCALAPPDATA\buddy\app\buddy.c
 
 ## Phone buddy
 
-Phone buddy is the main way in. Setup turns it on automatically and shows a QR code and link. The phone app and the
-desktop buddy connect to the same background buddy service, so they share chats and settings.
+Phone buddy is the main way in. Setup turns it on automatically and shows a QR code and link. Same AI and same chats
+will appear on your phone — no second setup or key needed. The phone app and the desktop buddy connect to the same
+background buddy service, so they share chats and settings.
 
 - **New phone link:** double-click **Phone buddy** on your desktop, or run
   `& "$env:LOCALAPPDATA\buddy\app\buddy.cmd" --phone`.
@@ -66,6 +73,20 @@ desktop buddy connect to the same background buddy service, so they share chats 
 - While Phone buddy is on, the OpenCode server is reachable from your phone through opencode's OpenTunnel remote
   address. opencode encrypts the traffic end to end and requires the server password it generates. Turn phone access
   off whenever you don't want it reachable.
+
+## First things to try
+
+Type anything in buddy to start. If you're not sure what to ask, try one of these:
+
+- "Summarize this page: <paste a link>"
+- "Help me write an email to my landlord about a broken boiler"
+- "Search for free AI tools for students and compare the top three"
+- "Explain what this folder contains and suggest a simple cleanup"
+
+Type `/models` to switch models at any time. The **Phone buddy** icon on your desktop gives a new phone link whenever you
+need one — click it anytime. Your chats stay in your buddy folder on this computer; the AI provider sees the messages
+you send, and buddy never sends them anywhere else. Having trouble? Ask in the DevHub Discord — a direct line to
+buddy's maker: https://discord.gg/3uSVKsGfNF
 
 ## Ideas to make it your own
 
@@ -78,6 +99,8 @@ This repo is only the baseline. Take these and adapt them to your own setup:
 - **Shape buddy's rules:** add your own preferences, research habits and project notes to
   `%LOCALAPPDATA%\buddy\home\config\opencode\AGENTS.md` (setup creates it once and leaves it alone). The freedom
   levels live in `app\profile\levels\`.
+- **Beginner mode:** hide Full freedom, custom providers and other advanced choices until someone asks for them — keep
+  the default friendly and simple for first-time users.
 - **Change models or providers:** rerun setup, or edit `%LOCALAPPDATA%\buddy\home\config\opencode\opencode.json` to
   add more OpenAI-compatible providers and models. Type `/models` in buddy to switch. The setup checks in `app\setup.ps1`
   show how presets are shaped.
@@ -111,7 +134,8 @@ stop that. Run `buddy --phone off` to turn phone access off. Run `buddy --uninst
 
 ## Where your data goes
 
-- Your chats go to the AI service you picked, under that service's own terms.
+- Your chats stay in your buddy folder on this computer; they go only to the AI service you picked, under that
+  service's own terms. buddy never sees them.
 - Web searches go to Keenable, with Tavily's free search as backup. Keenable keeps search logs under its own terms.
   Search is free with no key needed. Each internet connection gets about 1,000 searches an hour and up to 10 a second,
   shared with everyone on that connection. Use `--setup` to add an optional free key for 100,000 searches a month

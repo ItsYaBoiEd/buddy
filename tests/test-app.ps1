@@ -64,6 +64,28 @@ function Install-FakeRuntime([string]$Install) {
     return $exe
 }
 
+function Check-SkipSetup {
+    $install = Install-App 'skip setup'
+    # Use the real shipped presets so the beginner recommendation and Skip index match a clean install.
+    Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
+    $offset = $requests.Count
+    $out = Invoke-Prompts @('9', '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'skip setup'
+    $homeDir = Join-Path $env:BUDDY_HOME 'home'
+    $configDir = Join-Path $homeDir 'config\opencode'
+    $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
+    Assert ($settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.baseURL -ceq 'https://openrouter.ai/api/v1' -and $settings.model -ceq 'openrouter/free' -and $settings.level -ceq 'ask') 'skip setup saves the starter preset'
+    Assert ([IO.File]::Exists((Join-Path $configDir 'opencode.json'))) 'skip writes opencode.json'
+    Assert ((Get-Item -LiteralPath (Join-Path $configDir 'key.txt')).Length -eq 0) 'skip saves an empty key file'
+    Assert ($requests.Count -eq $offset) 'skip makes no provider request'
+    $text = $out -join "`n"
+    Assert ($text.Contains('New to this? Best for beginners: 1 OpenRouter (free models, no card) or 5 dl.new (free DeepSeek, no card). Both start free in under a minute.')) 'beginner recommendation names the starter presets'
+    Assert ($text.Contains('Free tiers are limited: heavy use will hit limits.')) 'free-tier reality check appears before the menu'
+    Assert ($text.Contains("9 Skip for now (I don't have a key yet")) 'skip option appears in the service menu'
+    Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
+    Write-Output 'PASS skip for now writes starter config without contacting a provider and prints the beginner guidance.'
+}
+
 function Check-ServerSetup([string]$Shell = 'pwsh') {
     $install = Install-App 'server setup'
     $setup = Join-Path $install 'setup.ps1'
@@ -483,7 +505,7 @@ try {
     Assert ($phoneCapture.cwd -ieq $work -and $phoneCapture.env.PWD -ieq $work) 'phone pairing runs in the work folder'
     Assert ($phoneCapture.env.OPENCODE_CONFIG -ieq $searchConfig -and $phoneCapture.env.XDG_CONFIG_HOME -ieq (Join-Path $env:BUDDY_HOME 'home\config')) 'phone pairing uses the installed environment'
     $phoneText = $out -join "`n"
-    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token')) 'phone launcher shows the pairing link'
+    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone. Same AI and same chats will appear on your phone - no second setup needed.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token')) 'phone launcher shows the pairing link'
     $phoneMarker = Join-Path $env:BUDDY_HOME 'home\phone.json'
     $serviceFile = Join-Path $env:BUDDY_HOME 'home\config\opencode\service.json'
     Assert ([IO.File]::Exists($phoneMarker)) 'phone pairing marks phone access as on'
@@ -568,6 +590,8 @@ try {
         } else {
             Assert ($out -cnotcontains $removed) 'erasure summary only for interactive n'
         }
+        if ($mode -eq 'EraseChats') { Assert ($out -ccontains 'Everything removed.') 'erase reports everything removed' }
+        if ($mode -eq 'Yes') { Assert ($out -ccontains 'buddy is removed. Your chats and settings were kept.') 'kept report explains what remains' }
     }
     Write-Output 'PASS uninstall: both shortcuts, runtime and app removed, -Yes kept home and work, -EraseChats and interactive n removed the root.'
 
@@ -587,6 +611,7 @@ try {
 
     Check-PresetLimits
     Check-KeenableSetup
+    Check-SkipSetup
     $install = Install-App 'setup'
     $setup = Join-Path $install 'setup.ps1'
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
@@ -740,6 +765,8 @@ try {
     Assert ($received.Count -eq $offset + 3 -and $received[$offset + 1].Body.model -ceq 'changed-model' -and $received[$offset + 2].Path -ceq '/v1/other/chat/completions') 'failed probe can change model or service'
     $out = Invoke-Prompts @('1', $rejectedKey, '', '1', $key, '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'retry key and accept defaults'
+    Assert (($out -join "`n").Contains('Key accepted: the provider replied.') -and ($out -join "`n").Contains('Key check failed: check the key and service, then try again.')) 'interactive setup reports key check success and failure'
+    Assert (($out -join "`n").Contains('What now: type anything to start, or ask "what can I do?" for ideas.') -and ($out -join "`n").Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and ($out -join "`n").Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and ($out -join "`n").Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF')) 'interactive setup prints what-now guidance'
     $text = $out -join "`n"
     $expected = @('1 Local preset', '2 Other (any OpenAI-compatible service)', 'PROMPT Service', 'Local preset key page', 'Local preset setup note', 'PROMPT API key', 'HIDDEN INPUT', 'PROMPT Model name [fixture-chat]', '401 The supplied key is invalid.', 'PROMPT API key', 'HIDDEN INPUT', ([IO.File]::ReadAllText((Join-Path $fixtures 'profile\levels.txt')).Replace("`r`n", "`n").TrimEnd()), 'PROMPT Freedom level [2]', 'All set.')
     $cursor = 0
@@ -785,7 +812,7 @@ try {
     Assert ($capture.env.XDG_CONFIG_HOME -ieq (Join-Path $env:BUDDY_HOME 'home\config') -and $capture.env.OPENCODE_CONFIG -ieq (Join-Path $install 'search.json')) 'setup phone pairing uses the installed environment'
     Assert ([IO.File]::Exists((Join-Path $env:BUDDY_HOME 'home\phone.json'))) 'setup marks phone access as on'
     $phoneText = $out -join "`n"
-    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token') -and $out -ccontains 'All set.') 'setup shows the pairing link and finishes'
+    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone. Same AI and same chats will appear on your phone - no second setup needed.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token') -and $out -ccontains 'All set.') 'setup shows the pairing link and finishes'
     Write-Output 'PASS setup automatically starts phone buddy and prints the pairing link.'
 
     Check-ServiceModelDefaults

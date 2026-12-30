@@ -321,10 +321,22 @@ try {
     }
 
     $toolsEnabled = $true
+    $skipped = $false
+    $starterPreset = $null
     while ($true) {
         if ($next -eq 'service') {
             $previousUrl = $BaseUrl
             $default = 0
+            $starterIndex = 0
+            $deepseekIndex = 0
+            for ($i = 0; $i -lt $providers.Count; $i++) {
+                if ($providers[$i].baseURL -match '(?i)openrouter\.ai') { $starterIndex = $i + 1 }
+                if ($providers[$i].baseURL -match '(?i)dl\.new') { $deepseekIndex = $i + 1 }
+            }
+            if ($starterIndex -and $deepseekIndex) {
+                Write-Host "New to this? Best for beginners: $starterIndex OpenRouter (free models, no card) or $deepseekIndex dl.new (free DeepSeek, no card). Both start free in under a minute."
+            }
+            Write-Host "Free tiers are limited: heavy use will hit limits. Check the provider page, or ask in the Discord (a direct line to buddy's maker) for current free options."
             Write-Host "Free options change fast. What's free right now: https://discord.gg/3uSVKsGfNF"
             for ($i = 0; $i -lt $providers.Count; $i++) {
                 Write-Host "$($i + 1) $($providers[$i].name)"
@@ -332,8 +344,27 @@ try {
             }
             $other = $providers.Count + 1
             Write-Host "$other Other (any OpenAI-compatible service)"
+            $skip = $other + 1
+            Write-Host "$skip Skip for now (I don't have a key yet - look around, add one later with buddy --setup)"
             if ($Provider -and -not $default) { $default = $other }
-            $choice = Read-Choice 'Service' $other $default
+            elseif (-not $default -and $starterIndex) { $default = $starterIndex }
+            $choice = Read-Choice 'Service' $skip $default
+            if ($choice -eq $skip) {
+                $skipped = $true
+                if ($starterIndex) { $starterPreset = $providers[$starterIndex - 1] }
+                elseif ($providers.Count -gt 0) { $starterPreset = $providers[0] }
+                if ($starterPreset) {
+                    $Provider = $starterPreset.name
+                    $BaseUrl = $starterPreset.baseURL
+                    $Model = $starterPreset.model
+                } else {
+                    $Provider = 'Other'
+                    $BaseUrl = 'https://openrouter.ai/api/v1'
+                    $Model = 'openrouter/free'
+                }
+                $apiKey = ''
+                break
+            }
             $preset = $null
             if ($choice -eq $other) {
                 $Provider = 'Other'
@@ -373,6 +404,7 @@ try {
         }
         $failure = Test-Completion $body $matchedPreset.body
         if (-not $failure) {
+            if (-not $NonInteractive) { Write-Host 'Key accepted: the provider replied.' }
             $body.tools = @(@{
                 type = 'function'
                 function = @{
@@ -408,6 +440,7 @@ try {
         $reason = (@($failure.Status, $failure.Message) | Where-Object { $_ }) -join ' '
         Write-Host "That didn't work: $reason"
         if ($NonInteractive) { exit 1 }
+        Write-Host 'Key check failed: check the key and service, then try again.'
         Write-Host '1 try a different key, 2 change the model, 3 change the service, 4 quit'
         $next = @('key', 'model', 'service', 'quit')[(Read-Choice 'Choice' 4) - 1]
         if ($next -eq 'quit') { exit 1 }
@@ -420,6 +453,10 @@ try {
         $Level = $levels[(Read-Choice 'Freedom level' 3 $default) - 1]
     }
     $Level = $Level.ToLowerInvariant()
+    if ($skipped) {
+        $matchedPreset = $starterPreset
+        $toolsEnabled = $true
+    }
     $searchKey = if ($NonInteractive) {
         if ($ClearKeenableKey) {
             'clear'
@@ -437,12 +474,22 @@ try {
     } else {
         $rules = [ordered]@{action = '*'; resource = '*'; effect = 'deny'}
     }
+    $modelMap = if ($skipped) {
+        $limits = if ($matchedPreset -and $matchedPreset.limit) {
+            @{context = $matchedPreset.limit.context; output = $matchedPreset.limit.output}
+        } else {
+            @{context = 65536; output = 8192}
+        }
+        [ordered]@{ chat = @{ modelID = $Model; limit = $limits } }
+    } else {
+        Get-ProviderModels $matchedPreset
+    }
     $config = [ordered]@{
         model = 'buddy/chat'
         providers = @{buddy = @{
             package = '@opencode/ai/providers/openai-compatible'
             settings = @{baseURL = $BaseUrl; apiKey = '{file:key.txt}'}
-            models = Get-ProviderModels $matchedPreset
+            models = $modelMap
         }}
         permissions = @($rules)
         instructions = @('level.md')
@@ -476,6 +523,13 @@ try {
     }
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
     Invoke-PhoneSetup
+    if (-not $NonInteractive) {
+        if ($skipped) { Write-Host 'No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.' }
+        Write-Host 'What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".'
+        Write-Host 'Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.'
+        Write-Host 'Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.'
+        Write-Host 'Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF'
+    }
     if ($config.providers.buddy.models.get_Count() -gt 1) {
         Write-Host "If buddy says it's busy, type /models in buddy to switch to another model."
     }

@@ -167,8 +167,8 @@
             }
             [void][IO.Directory]::CreateDirectory($folder)
             foreach ($item in @(
-                @{ Name = 'buddy.lnk'; Arguments = '' },
-                @{ Name = 'Phone buddy.lnk'; Arguments = '--phone' }
+                @{ Name = 'buddy.lnk'; Arguments = ''; Description = 'Open buddy' },
+                @{ Name = 'Phone buddy.lnk'; Arguments = '--phone'; Description = 'Click me anytime you want a new phone link' }
             )) {
                 $link = Join-Path $folder $item.Name
                 $original = $null
@@ -177,6 +177,7 @@
                 $shortcut = $shell.CreateShortcut($link)
                 $shortcut.TargetPath = Join-Path $app 'buddy.cmd'
                 if ($item.Arguments) { $shortcut.Arguments = $item.Arguments }
+                if ($item.Description) { $shortcut.Description = $item.Description }
                 $shortcut.WorkingDirectory = $app
                 $shortcut.IconLocation = (Join-Path $runtime 'opencode.exe') + ',0'
                 $shortcut.Save()

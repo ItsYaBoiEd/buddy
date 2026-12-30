@@ -79,14 +79,15 @@ function Check-Links {
     $shell = New-Object -ComObject WScript.Shell
     foreach ($place in 'Desktop', 'Programs') {
         foreach ($item in @(
-            @{ Name = 'buddy.lnk'; Arguments = '' },
-            @{ Name = 'Phone buddy.lnk'; Arguments = '--phone' }
+            @{ Name = 'buddy.lnk'; Arguments = ''; Description = 'Open buddy' },
+            @{ Name = 'Phone buddy.lnk'; Arguments = '--phone'; Description = 'Click me anytime you want a new phone link' }
         )) {
             $file = Join-Path $env:BUDDY_TEST_SHORTCUT_DIR "$place\$($item.Name)"
             Assert ([IO.File]::Exists($file)) "Missing shortcut $file."
             $link = $shell.CreateShortcut($file)
             Assert ($link.TargetPath -eq (Join-Path $root 'app\buddy.cmd')) "Bad $place $($item.Name) target."
             Assert ($link.Arguments -eq $item.Arguments) "Bad $place $($item.Name) arguments."
+            Assert ($link.Description -eq $item.Description) "Bad $place $($item.Name) tooltip."
             Assert ($link.WorkingDirectory -eq (Join-Path $root 'app')) "Bad $place $($item.Name) working directory."
             Assert (($link.IconLocation -replace ',\s*0$', ',0') -eq ((Join-Path $root 'runtime\opencode.exe') + ',0')) "Bad $place $($item.Name) icon."
         }
