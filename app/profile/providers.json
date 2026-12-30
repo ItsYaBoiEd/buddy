@@ -4,16 +4,44 @@
     "baseURL": "https://openrouter.ai/api/v1",
     "model": "openrouter/free",
     "keyPage": "https://openrouter.ai/settings/keys",
-    "note": "openrouter/free picks a free model for you; or type any model from their list. 50 free requests a day (one reply can take a few), 1,000 a day once you have bought $10 of credit."
+    "note": "openrouter/free picks a free model for you; or type any model from their list. Free models are 20 requests a minute and 50 a day (one reply can take a few), 1,000 a day once you have bought $10 of credit."
   },
   {
-    "name": "packet.ai (free until 16 December 2026)",
-    "baseURL": "https://api.packet.ai/v1",
-    "model": "nvidia-deepseek-v4-1-flash-nvfp4",
-    "limit": {"context": 131072, "output": 32768},
-    "body": {"chat_template_kwargs": {"thinking": false, "enable_thinking": false}},
-    "keyPage": "https://dash.packet.ai",
-    "note": "Every token is free until 16 December 2026, then paid per use. Needs a phone number for one text. The model shown is just an example."
+    "name": "Google AI Studio / Gemini (free tier)",
+    "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "model": "gemini-3.8-flash",
+    "keyPage": "https://aistudio.google.com/apikey",
+    "note": "Free tier on selected Gemini models (for example gemini-3.8-flash; free-tier prompts may be used to improve Google's products). The model shown is just an example."
+  },
+  {
+    "name": "Groq (free plan)",
+    "baseURL": "https://api.groq.com/openai/v1",
+    "model": "openai/gpt-oss-120b",
+    "keyPage": "https://console.groq.com/keys",
+    "note": "Free plan has per-model limits (for openai/gpt-oss-120b: 10 requests/min, 100/day, 8K tokens/min, 200K tokens/day). The model shown is just an example."
+  },
+  {
+    "name": "Requesty (free models, no card)",
+    "baseURL": "https://router.requesty.ai/v1",
+    "model": "google/gemma-4-31b-it",
+    "keyPage": "https://app.requesty.ai/sign-up",
+    "note": "Free plan: 200 requests a day on free models, no card. Sign up, then create an API key under API Keys. The model shown is a free example from their quickstart."
+  },
+  {
+    "name": "dl.new (free 10M tokens/week, flat plans from $3/mo)",
+    "baseURL": "https://api.dl.new/v1",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "keyPage": "https://dl.new/keys",
+    "note": "Free plan: 10M DeepSeek V4.1 Flash tokens a week (cached input counts at 2%), no card, GitHub sign-in; resets Monday 00:00 UTC. Paid flat plans from $3/mo. The model shown is the free one."
+  },
+  {
+    "name": "Kado (25M invite tokens; free API)",
+    "baseURL": "https://api.kado.so/v1",
+    "model": "kado",
+    "limit": {"context": 128000, "output": 16384},
+    "body": {"safety_identifier": "buddy-local"},
+    "keyPage": "https://kado.so/invite/pfdj4wpe",
+    "note": "Holiday invite gives 25M tokens: join before Jan 8, 2027; tokens expire Feb 1, 2027 00:00 UTC. After signing up, create a Managed key. Kado is a free ad-funded API (sponsored offers in replies) and is not designed for heavy coding agents."
   },
   {
     "name": "Refuseless (paid per use)",

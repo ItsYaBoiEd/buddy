@@ -25,15 +25,19 @@ Your PC has to be on, awake and online while you use buddy from your phone. Your
 **1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them. Some
 places to get one (the models shown are only examples; which one you pick, and what it costs, is up to you):
 
-| Service | Cost | Get a key |
+| Service | Free offer (checked 30 December 2026) | Get a key |
 |---|---|---|
-| OpenRouter | Some free models, no card | https://openrouter.ai/settings/keys |
-| packet.ai | Free until 16 December 2026, then pay per use | https://dash.packet.ai |
-| Refuseless | Cheap, pay per use | https://refuseless.com |
+| OpenRouter | 25+ free models; 50 requests/day, 20/min (1,000/day after $10 credit); no card | https://openrouter.ai/settings/keys |
+| Google AI Studio (Gemini API) | Free tier on selected models (e.g. `gemini-3.8-flash`); free-tier prompts may be used to improve Google's products | https://aistudio.google.com/apikey |
+| Groq | Free plan; `openai/gpt-oss-120b` is about 10 requests/min, 100/day, 200K tokens/day | https://console.groq.com/keys |
+| Requesty | Free models; 200 requests/day; no card | https://app.requesty.ai/sign-up |
+| dl.new | Free 10M DeepSeek V4.1 Flash tokens/week (no card, GitHub sign-in); flat paid plans from $3/mo | https://dl.new/keys |
+| Kado | Holiday invite: 25M tokens (join before 8 Jan 2027; tokens expire 1 Feb 2027 00:00 UTC); free ad-funded API, not designed for heavy coding agents | https://kado.so/invite/pfdj4wpe |
+| Refuseless | Paid, cheap per use (no free tier claimed) | https://refuseless.com |
 
-Or pick **Other** and type any service's address, key and model name.
-
-Free options come and go quickly. For what's free right now, join the DevHub Discord: https://discord.gg/3uSVKsGfNF
+Each row is a preset in setup: pick one, open its link, create a key and paste it in. Or pick **Other** and type
+any service's address, key and model name. Limits and offers change quickly; check the provider's own page before
+relying on one. For what's free right now, join the DevHub Discord: https://discord.gg/3uSVKsGfNF
 
 **2. Your key.** Paste it; it's hidden while you type and stays on your PC.
 

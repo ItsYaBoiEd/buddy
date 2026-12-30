@@ -248,10 +248,10 @@ function Check-PresetAddresses {
     $withBytes = @($presets | Where-Object { $_.PSObject.Properties['toolOutputBytes'] })
     Assert ($withBytes.Count -eq 0) 'no shipped preset has a tool output limit'
     $withBody = @($presets | Where-Object { $_.PSObject.Properties['body'] })
-    Assert ($withBody.Count -eq 1 -and $withBody[0].baseURL -ceq 'https://api.packet.ai/v1') 'only packet.ai ships a preset body'
-    $packet = $withBody[0]
-    Assert ($packet.limit.context -eq 131072 -and $packet.limit.output -eq 32768) 'packet.ai ships 131072 context and 32768 output tokens'
-    Assert-ThinkingDisabled $packet.body.chat_template_kwargs 'shipped packet.ai body'
+    Assert ($withBody.Count -eq 1 -and $withBody[0].baseURL -ceq 'https://api.kado.so/v1') 'only Kado ships a preset body'
+    $kado = $withBody[0]
+    Assert ($kado.limit.context -eq 128000 -and $kado.limit.output -eq 16384) 'Kado ships 128000 context and 16384 output tokens'
+    Assert ($kado.body.safety_identifier -ceq 'buddy-local') 'shipped Kado body identifies the local buddy user'
     $presets += @{baseURL = 'invalid address'; limit = @{context = 7000; output = 2048}; toolOutputBytes = 4000}
     $presets += @{baseURL = 'https://fixture.example/v1'; toolOutputBytes = 1234}
     $providerFile = Join-Path $install 'profile\providers.json'
@@ -269,13 +269,13 @@ function Check-PresetAddresses {
     $keyFile = Join-Path $temp 'address fixture key'
     [IO.File]::WriteAllText($keyFile, 'fixture', $utf8)
     foreach ($case in @(
-        @('https://api.packet.ai:443/v1', 131072, 32768, $null),
-        @('https://API.PACKET.AI/v1', 131072, 32768, $null),
-        @('https://api.packet.ai/V1//', 131072, 32768, $null),
-        @('http://api.packet.ai/v1', 65536, 8192, $null),
-        @('https://api.packet.ai:444/v1', 65536, 8192, $null),
+        @('https://api.kado.so:443/v1', 128000, 16384, $null),
+        @('https://API.KADO.SO/v1', 128000, 16384, $null),
+        @('https://api.kado.so/V1//', 128000, 16384, $null),
+        @('http://api.kado.so/v1', 65536, 8192, $null),
+        @('https://api.kado.so:444/v1', 65536, 8192, $null),
         @('https://other.example/openai/v1', 65536, 8192, $null),
-        @('https://api.packet.ai/v2', 65536, 8192, $null),
+        @('https://api.kado.so/v2', 65536, 8192, $null),
         @('invalid address', 65536, 8192, $null),
         @('https://openrouter.ai/api/v1', 65536, 8192, $null),
         @('https://fixture.example/v1', 65536, 8192, 1234)
@@ -288,6 +288,9 @@ function Check-PresetAddresses {
         Assert ($models.Count -eq 2) "chat and discovered model at $address"
         foreach ($model in $models.Values) {
             Assert ($model.limit.context -eq $context -and $model.limit.output -eq $output) "limits at $address (expected $context/$output, got $($model.limit.context)/$($model.limit.output))"
+        }
+        if ($address -eq 'https://api.kado.so:443/v1') {
+            Assert ($json.providers.buddy.body.safety_identifier -ceq 'buddy-local') 'Kado preset body reaches opencode.json'
         }
         if ($null -eq $bytes) {
             Assert (-not $json.ContainsKey('tool_output')) "no tool_output at $address"
