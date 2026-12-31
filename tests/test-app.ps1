@@ -84,7 +84,7 @@ function Check-SkipSetup {
     # Use the real shipped presets so the beginner recommendation and Skip index match a clean install.
     Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
     $offset = $requests.Count
-    $out = Invoke-Prompts @('2', '9', '', '', '', '')
+    $out = Invoke-Prompts @('2', '8', '', '', '', '')
     Assert-Exit $LASTEXITCODE 0 $out 'skip setup'
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
     $configDir = Join-Path $homeDir 'config\opencode'
@@ -103,7 +103,7 @@ function Check-SkipSetup {
     Assert ($text.Contains('Before you start:') -and $text.Contains('- Your chats are saved on this computer; you choose how long below.') -and $text.Contains('- Messages go to the AI provider you pick; buddy never sees them.')) 'setup prints the before-you-start rundown'
     Assert ($text.Contains('New to this? Best for beginners: 1 OpenRouter (free models, no card) or 5 dl.new (free DeepSeek, no card). Both start free in under a minute.')) 'beginner recommendation names the starter presets'
     Assert ($text.Contains('Free tiers are limited: heavy use will hit limits.')) 'free-tier reality check appears before the menu'
-    Assert ($text.Contains("9 Skip for now (I don't have a key yet")) 'skip option appears in the service menu'
+    Assert ($text.Contains("8 Skip for now (I don't have a key yet") -and -not $text.Contains('Refuseless')) 'skip option appears in the service menu without the removed paid preset'
     Assert ($text.Contains('Chat history is saved on this computer so you can come back to it.') -and $text.Contains('Start Phone buddy automatically when you sign in to Windows?')) 'setup asks about history retention and phone at login'
     Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('If your phone stops working, just double-click the Phone buddy icon on your desktop for a fresh link.') -and $text.Contains('Starter prompts for Everyday tasks - copy one into buddy:') -and $text.Contains('Plan a cheap weeknight dinner using what I have: <list your ingredients>') -and $text.Contains('Long chats: buddy compacts automatically so they keep working.') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
     Write-Output 'PASS skip for now writes starter config without contacting a provider and prints the beginner guidance.'
@@ -118,7 +118,7 @@ function Check-BeginnerMode {
     Assert ($text.Contains('Setup style:') -and $text.Contains('1 Beginner (recommended) - simple choices, free providers first')) 'setup asks for beginner or advanced style'
     Assert ($text.Contains('What do you mostly want help with?') -and $text.Contains('1 Writing') -and $text.Contains('2 Learning') -and $text.Contains('3 Research') -and $text.Contains('4 Everyday tasks') -and $text.Contains('5 Coding')) 'beginner setup asks what the user mostly wants help with'
     Assert ($text.Contains('1 OpenRouter (free models, no card)') -and $text.Contains('2 dl.new (free DeepSeek') -and $text.Contains('3 Skip for now')) 'beginner mode shows only the starter providers and Skip'
-    Assert (-not $text.Contains('Other (any OpenAI-compatible service)') -and -not $text.Contains('Refuseless')) 'beginner mode hides custom and paid providers'
+    Assert (-not $text.Contains('Other (any OpenAI-compatible service)')) 'beginner mode hides custom providers'
     Assert ($text.Contains('1  Chat and search') -and $text.Contains('2  Ask first (the default)') -and -not $text.Contains('Full freedom')) 'beginner mode hides full freedom'
     Assert (-not $text.Contains('Start Phone buddy automatically') -and -not $text.Contains('Web search uses Keenable')) 'beginner mode hides phone-at-login and search-key prompts'
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
@@ -289,7 +289,7 @@ exit $LASTEXITCODE
     Assert ((Get-BuddyModelLabel 'https://openrouter.ai/api/v1').Contains('Fast & free (OpenRouter)')) 'OpenRouter personality label'
     Assert ((Get-BuddyModelLabel 'https://generativelanguage.googleapis.com/v1beta/openai/').Contains('Clear explainer (Gemini)')) 'Gemini personality label'
     Assert ((Get-BuddyModelLabel 'https://api.dl.new/v1').Contains('Fast & free (DeepSeek)')) 'DeepSeek personality label'
-    Assert ((Get-BuddyModelLabel 'https://api.refuseless.com/v1').Contains('More requests (Refuseless, paid)')) 'Refuseless personality label'
+    Assert ((Get-BuddyModelLabel 'https://api.example.com/v1') -ceq 'Custom provider') 'unknown provider uses the custom label'
     Write-Output 'PASS model switch: personality cards, quick switch preset with key check, preserved style/notes instructions and no phone pair.'
 }
 
@@ -556,6 +556,8 @@ function Check-PresetAddresses {
     $kado = $withBody[0]
     Assert ($kado.limit.context -eq 128000 -and $kado.limit.output -eq 16384) 'Kado ships 128000 context and 16384 output tokens'
     Assert ($kado.body.safety_identifier -ceq 'buddy-local') 'shipped Kado body identifies the local buddy user'
+    Assert ([string]$kado.note -match '(?i)referral link') 'Kado note discloses the referral link'
+    Assert (@($presets | Where-Object { [string]$_.baseURL -match '(?i)refuseless' }).Count -eq 0) 'no abliterated paid preset ships'
     $presets += @{baseURL = 'invalid address'; limit = @{context = 7000; output = 2048}; toolOutputBytes = 4000}
     $presets += @{baseURL = 'https://fixture.example/v1'; toolOutputBytes = 1234}
     $providerFile = Join-Path $install 'profile\providers.json'
@@ -869,7 +871,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --upgrade
     Assert-Exit $LASTEXITCODE 0 $out 'upgrade command'
     $upgradeText = $out -join "`n"
-    Assert ($upgradeText.Contains('Want more requests or a stronger model?') -and $upgradeText.Contains('Add another free provider') -and $upgradeText.Contains('Refuseless (cheap per use)') -and $upgradeText.Contains('OpenRouter - openrouter/free') -and $upgradeText.Contains('buddy --status')) '--upgrade shows the free and cheapest paid next steps'
+    Assert ($upgradeText.Contains('Want more requests or a stronger model?') -and $upgradeText.Contains('Add another free provider') -and $upgradeText.Contains('Already pay for an AI service? Choose Other') -and -not $upgradeText.Contains('Refuseless') -and $upgradeText.Contains('OpenRouter - openrouter/free') -and $upgradeText.Contains('buddy --status')) '--upgrade shows free and Other next steps without the removed paid preset'
 
     $out = & (Join-Path $install 'buddy.cmd') --examples
     Assert-Exit $LASTEXITCODE 0 $out 'examples command'
@@ -983,7 +985,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.15.1') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.15.2') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -991,7 +993,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.15.1')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.15.2')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'

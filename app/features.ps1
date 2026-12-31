@@ -7,7 +7,6 @@ function Get-BuddyModelLabel([string]$BaseUrl) {
     if ($BaseUrl -match '(?i)api\.groq\.com') { return 'Super fast (Groq) - short answers on the free plan' }
     if ($BaseUrl -match '(?i)requesty\.ai') { return 'Free models (Requesty) - 200 requests a day' }
     if ($BaseUrl -match '(?i)kado\.so') { return 'Big free allowance (Kado) - 25M invite tokens, ad-supported' }
-    if ($BaseUrl -match '(?i)refuseless\.com') { return 'More requests (Refuseless, paid) - cheap per use' }
     return 'Custom provider'
 }
 

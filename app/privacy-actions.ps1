@@ -391,8 +391,7 @@ function Invoke-BuddyUpgradeAction {
     param([string]$Root = '', [string]$ConfigDir = '', [string]$AppDir = '', [string]$Extra = '', [string]$Confirm = '', [bool]$ServerSetup = $false)
     Write-Host 'Want more requests or a stronger model?'
     Write-Host '1. Add another free provider: run buddy --setup and pick one (OpenRouter, dl.new, Gemini, Groq, Requesty, Kado).'
-    Write-Host '2. Cheapest paid option in the preset list: Refuseless (cheap per use) - https://refuseless.com - choose Refuseless in buddy --setup.'
-    Write-Host '3. Or choose Other in buddy --setup for any OpenAI-compatible service you already pay for.'
+    Write-Host '2. Already pay for an AI service? Choose Other in buddy --setup for any OpenAI-compatible service you use.'
     Write-Host 'Check what is left first: buddy --status. Switch provider fast: buddy --models.'
     Write-Host 'Current provider/model:'
     $settings = Read-BuddySettings $Root

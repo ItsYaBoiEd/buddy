@@ -87,11 +87,11 @@ join the DevHub Discord — it is a direct line to buddy's maker: https://discor
 | Groq | Free plan; `openai/gpt-oss-120b` is about 10 requests/min, 100/day, 200K tokens/day | https://console.groq.com/keys |
 | Requesty | Free models; 200 requests/day; no card | https://app.requesty.ai/sign-up |
 | dl.new | Free 10M DeepSeek V4.1 Flash tokens/week (no card, GitHub sign-in); flat paid plans from $3/mo | https://dl.new/keys |
-| Kado | Holiday invite: 25M tokens (join before 8 Jan 2027; tokens expire 1 Feb 2027 00:00 UTC); free ad-funded API, not designed for heavy coding agents | https://kado.so/invite/pfdj4wpe |
-| Refuseless | Paid, cheap per use (no free tier claimed) | https://refuseless.com |
+| Kado | Holiday invite: 25M tokens (join before 8 Jan 2027; tokens expire 1 Feb 2027 00:00 UTC); free ad-funded API, not designed for heavy coding agents; **referral link** (buddy's maker may receive credit or benefits if you join through it) | https://kado.so/invite/pfdj4wpe |
 
 Each row is a preset in setup: pick one, open its link, create a key and paste it in. Or pick **Other** and type
-any service's address, key and model name.
+any service's address, key and model name. The Kado invite link is a referral link: if you sign up through it,
+buddy's maker receives referral credit or benefits.
 
 **2. Your key.** Paste it; it's hidden while you type and stays on your PC. Setup checks it with the provider before
 finishing and says whether the key was accepted or what went wrong. **Just want to look around first?** Pick **Skip for
@@ -196,7 +196,7 @@ server):
 | `buddy --simple [on\|off]` | Toggle "Explain it like I'm new" mode: shorter answers, everyday words, step-by-step help. |
 | `buddy --remember "note"` | Save a short note buddy sees in chats on both PC and phone; with no text, list saved notes. |
 | `buddy --forget [n\|all]` | Remove one remembered note or all of them. |
-| `buddy --upgrade` | Show the easiest next step when free limits are not enough (another free provider, the cheapest paid preset, or Other). |
+| `buddy --upgrade` | Show the easiest next step when free limits are not enough (another free provider, or Other for a service you already pay for). |
 | `buddy --version` | Show your buddy version and check GitHub for a newer release. |
 | `buddy --tray` | Windows: start a phone-status tray icon (click it for a new phone link; notifies if the connection drops). `--tray on` adds it at sign in; `--tray off` removes it. |
 | `buddy --phone` | Pair a phone or get a new one-time QR/link; `--phone start` starts the service quietly; `--phone off` turns it off. |
@@ -298,7 +298,7 @@ stop that. Run `buddy --phone off` to turn phone access off. Run `buddy --uninst
 Paste this into PowerShell:
 
 ```
-powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA%\buddy\app\uninstall.ps1"
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\buddy\app\uninstall.ps1"
 ```
 
 Uninstall turns phone access off first and removes the buddy and Phone buddy shortcuts.

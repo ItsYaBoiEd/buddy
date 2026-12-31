@@ -41,13 +41,6 @@
     "limit": {"context": 128000, "output": 16384},
     "body": {"safety_identifier": "buddy-local"},
     "keyPage": "https://kado.so/invite/pfdj4wpe",
-    "note": "Holiday invite gives 25M tokens: join before Jan 8, 2027; tokens expire Feb 1, 2027 00:00 UTC. After signing up, create a Managed key. Kado is a free ad-funded API (sponsored offers in replies) and is not designed for heavy coding agents."
-  },
-  {
-    "name": "Refuseless (paid per use)",
-    "baseURL": "https://api.refuseless.com/v1",
-    "model": "deepseek-v4.1-flash-abliterated",
-    "keyPage": "https://refuseless.com",
-    "note": "Paid per use; prices are on their models page. The model shown is just an example: type any model from their list."
+    "note": "Holiday invite gives 25M tokens: join before Jan 8, 2027; tokens expire Feb 1, 2027 00:00 UTC. This invite is a referral link: buddy's maker may receive credit or benefits if you join through it. After signing up, create a Managed key. Kado is a free ad-funded API (sponsored offers in replies) and is not designed for heavy coding agents."
   }
 ]
