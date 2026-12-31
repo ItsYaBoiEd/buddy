@@ -311,7 +311,16 @@ function Check-OpenRouterSignIn {
     Assert ($exchangeRequest -and $exchangeRequest.Body.code -ceq 'fixture-auth-code' -and
         $exchangeRequest.Body.code_challenge_method -ceq 'S256' -and
         ([string]$exchangeRequest.Body.code_verifier).Length -ge 32) 'OpenRouter sign-in exchanges the callback code with a PKCE verifier'
-    Write-Output 'PASS OpenRouter sign-in: local callback server, PKCE verifier exchange and key return.'
+    $env:BUDDY_TEST_OPENROUTER_CODE = 'fixture-auth-code'
+    $env:BUDDY_TEST_OPENROUTER_EXCHANGE_ORIGIN = $exchange
+    $env:BUDDY_TEST_OPENROUTER_SPARE = '1'
+    try { $signedSpare = Get-OpenRouterSignInKey } finally {
+        Remove-Item Env:BUDDY_TEST_OPENROUTER_CODE -ErrorAction SilentlyContinue
+        Remove-Item Env:BUDDY_TEST_OPENROUTER_EXCHANGE_ORIGIN -ErrorAction SilentlyContinue
+        Remove-Item Env:BUDDY_TEST_OPENROUTER_SPARE -ErrorAction SilentlyContinue
+    }
+    Assert ($signedSpare -ceq $key) 'OpenRouter sign-in survives a spare browser connection that sends nothing'
+    Write-Output 'PASS OpenRouter sign-in: local callback server, spare connection tolerated, PKCE verifier exchange and key return.'
 }
 
 function Check-Hub {
@@ -360,7 +369,14 @@ function Check-Menu {
     Assert ($trigger.type -ceq 'every' -and $trigger.every -ceq '2 hours') 'interval schedule trigger'
     $trigger = ConvertTo-BuddyScheduleTrigger 5 '30 minutes'
     Assert ($trigger.type -ceq 'at' -and $trigger.at -ceq 'in 30 minutes') 'once schedule trigger'
-    Write-Output 'PASS buddy menu and schedule trigger parsing.'
+    $rules = @(ConvertTo-BuddySitePermissions 'example.com, https://news.example.org/path')
+    Assert ($rules[0].action -ceq '*' -and $rules[0].resource -ceq '*' -and $rules[0].effect -ceq 'deny') 'scheduled permissions deny everything by default'
+    Assert (@($rules | Where-Object { $_.action -ceq 'webfetch' -and $_.resource -ceq 'https://example.com/*' -and $_.effect -ceq 'allow' }).Count -eq 1) 'scheduled permissions allow the listed site'
+    Assert (@($rules | Where-Object { $_.action -ceq 'webfetch' -and $_.resource -ceq 'https://*.example.com/*' -and $_.effect -ceq 'allow' }).Count -eq 1) 'scheduled permissions allow subdomains of the listed site'
+    Assert (@($rules | Where-Object { $_.action -ceq 'webfetch' -and $_.resource -ceq 'https://news.example.org/*' -and $_.effect -ceq 'allow' }).Count -eq 1) 'scheduled permissions strip URL paths'
+    $blockedRules = @(ConvertTo-BuddySitePermissions '')
+    Assert ($blockedRules.Count -eq 1 -and $blockedRules[0].effect -ceq 'deny') 'blank sites list denies all tools in the scheduled chat'
+    Write-Output 'PASS buddy menu, schedule trigger parsing and scoped scheduled permissions.'
 }
 
 function Check-SecurityRecovery {

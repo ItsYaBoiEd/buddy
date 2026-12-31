@@ -66,6 +66,34 @@ function ConvertTo-BuddyScheduleTrigger([int]$Choice, [string]$Detail = '') {
     }
 }
 
+function ConvertTo-BuddySitePermissions([string]$Sites) {
+    $rules = [Collections.Generic.List[object]]::new()
+    $rules.Add(@{ action = '*'; resource = '*'; effect = 'deny' })
+    $hosts = [Collections.Generic.List[string]]::new()
+    if ($Sites) {
+        foreach ($part in ($Sites -split '[,;\s]+')) {
+            $raw = $part.Trim()
+            if (-not $raw) { continue }
+            if ($raw.StartsWith('*.')) { $raw = $raw.Substring(2) }
+            if ($raw -notmatch '://') { $raw = 'https://' + $raw }
+            $uri = $null
+            if (-not [Uri]::TryCreate($raw, [UriKind]::Absolute, [ref]$uri)) { continue }
+            if ($uri.Scheme -notin 'http', 'https') { continue }
+            $hostName = $uri.Host.ToLowerInvariant()
+            if ($hostName -notmatch '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' -or $hostName -notmatch '\.') { continue }
+            if ($hostName -in 'localhost', '127.0.0.1' -or $hostName.EndsWith('.localhost') -or $hostName.EndsWith('.local') -or $hostName.EndsWith('.internal')) { continue }
+            if (-not $hosts.Contains($hostName)) { $hosts.Add($hostName) }
+        }
+    }
+    foreach ($hostName in $hosts) {
+        foreach ($scheme in 'https', 'http') {
+            $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$hostName/*"; effect = 'allow' })
+            $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://*.$hostName/*"; effect = 'allow' })
+        }
+    }
+    return @($rules)
+}
+
 function Get-BuddyScheduleList([string]$Root) {
     $json = Invoke-BuddyOpenCodeApi $Root 'GET' '/api/experimental/automation'
     $parsed = ConvertFrom-Json -InputObject $json
@@ -125,6 +153,10 @@ function Add-BuddyScheduledCheckIn([string]$Root) {
     Write-Host 'What should buddy check or do? For example: check these three sites and tell me what changed.'
     $task = (Read-Host 'Task').Trim()
     if (-not $task) { Write-Host 'Nothing added.'; return }
+    Write-Host 'Which websites may this check-in open? Enter addresses separated by commas (for example: example.com, news.ycombinator.com), or leave blank for no web access.'
+    $sitesText = (Read-Host 'Allowed websites').Trim()
+    $permissions = @(ConvertTo-BuddySitePermissions $sitesText)
+    $allowedHosts = @($permissions | Where-Object { $_.action -eq 'webfetch' -and $_.effect -eq 'allow' } | ForEach-Object { $_.resource -replace '^https?://(\*\.)?', '' -replace '/\*$', '' } | Select-Object -Unique)
     Write-Host 'When should it run?'
     Write-Host '1 Every morning at 8:00 (default)'
     Write-Host '2 Every day at a time you type (e.g. 18:30)'
@@ -146,19 +178,15 @@ function Add-BuddyScheduledCheckIn([string]$Root) {
     elseif ($choice -eq 6) { $detail = (Read-Host 'Cron schedule').Trim() }
     try {
         $trigger = ConvertTo-BuddyScheduleTrigger $choice $detail
-        $settings = Read-BuddySettings $Root
-        $level = if ($settings.Contains('level') -and $settings.level) { [string]$settings.level } else { 'ask' }
-        if ($level -ne 'full') {
-            Write-Host "Note: you are on the '$level' freedom level. Scheduled runs happen without you there; web pages or searches that need approval may be refused. Full freedom (buddy --setup) lets scheduled checks browse freely."
-        }
         Start-BuddyAutomationService $Root
         $work = [IO.Path]::Combine($Root, 'work')
         $name = if ($task.Length -gt 48) { $task.Substring(0, 48).Trim() + '...' } else { $task }
-        $sessionJson = Invoke-BuddyOpenCodeApi $Root 'POST' '/api/session' @{ title = "Scheduled: $name"; directory = $work }
+        $sessionJson = Invoke-BuddyOpenCodeApi $Root 'POST' '/api/session' @{ title = "Scheduled: $name"; directory = $work; permissions = $permissions }
         $session = (ConvertFrom-Json -InputObject $sessionJson).data
         $sessionId = [string]$session.id
         if (-not $sessionId) { throw 'OpenCode did not create a chat for the schedule.' }
-        $promptText = "This is a scheduled check-in run by buddy.`nTask: $task`nDo the task now and reply with a short, clear result for the user. If something changed, say what changed and include any links you used."
+        $siteNote = if ($allowedHosts.Count) { "Allowed websites for this scheduled chat (everything else is denied): $($allowedHosts -join ', '). Do not try other websites." } else { 'No websites are allowed for this scheduled chat; everything outside plain chatting is denied.' }
+        $promptText = "This is a scheduled check-in run by buddy.`n$siteNote`nTask: $task`nDo the task now and reply with a short, clear result for the user. If something changed, say what changed and include any links you used."
         $payload = @{
             name = $name
             sessionID = $sessionId
@@ -170,6 +198,8 @@ function Add-BuddyScheduledCheckIn([string]$Root) {
         $created = (ConvertFrom-Json -InputObject $createdJson).data
         $next = Format-BuddyScheduleTime $created.nextDueAt
         Write-Host "Scheduled check-in added: $($created.name)."
+        if ($allowedHosts.Count) { Write-Host "Locked to these websites only: $($allowedHosts -join ', '). Everything else is denied." }
+        else { Write-Host 'No websites are allowed for this scheduled chat.' }
         if ($next) { Write-Host "Next run: $next." }
         Write-Host 'Keep Phone buddy running while you are away. The result appears in the scheduled chat; if the OpenCode app is paired to Phone buddy, OpenCode can send a phone notification when that chat needs attention.'
     } catch {

@@ -6,7 +6,7 @@
 
 [Watch the 20-second demo as MP4](docs/demo.mp4): install on the PC, scan the QR code with the OpenCode app, and ask from your phone.
 
-A friendly AI research companion for your PC **and** your phone (Windows, macOS, and Linux). Ask it anything from the buddy window, or scan its QR code with the OpenCode app on your phone and keep talking from there. It can search the web for you, and your chats stay together.
+A friendly AI research companion for your PC **and** your phone (Windows, macOS beta, and Linux). Ask it anything from the buddy window, or scan its QR code with the OpenCode app on your phone and keep talking from there. It can search the web for you, and your chats stay together.
 
 buddy is a small, ready-made baseline setup of [opencode](https://github.com/anomalyco/opencode) (MIT licence): one line installs it, a few questions set it up, and it starts **buddy on the PC** and **Phone buddy on your phone** straight away. It is deliberately simple so you can take it from here and adapt it to your own setup.
 
@@ -37,7 +37,7 @@ No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
 
 Your PC has to be on, awake and online while you use buddy from your phone. Your phone and your PC talk to the same buddy, so chats and settings are shared.
 
-## Install (macOS)
+## Install (macOS) - beta
 
 Works on Apple Silicon and Intel Macs. Open **Terminal** and paste:
 
@@ -45,7 +45,7 @@ Works on Apple Silicon and Intel Macs. Open **Terminal** and paste:
 curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | /bin/bash
 ```
 
-It installs to `~/.local/share/buddy` and links `buddy` at `~/.local/bin/buddy` (add `~/.local/bin` to your PATH, or run `~/.local/bin/buddy`, if the command is not found). Your AI key and search key are saved as private `chmod 600` files, like Linux. The tray icon, desktop shortcuts and start at login are off on macOS; run buddy from Terminal. Phone buddy works as on Windows (keep the Mac awake and online while using it from your phone).
+macOS support is **beta**: the installer is tested on macOS CI with `/bin/bash` and a bare system PATH, but the full buddy runtime flow (setup, phone pairing, chatting) has not yet been run end-to-end on a real Mac. It installs to `~/.local/share/buddy` and links `buddy` at `~/.local/bin/buddy` (add `~/.local/bin` to your PATH, or run `~/.local/bin/buddy`, if the command is not found). Your AI key and search key are saved as private `chmod 600` files, like Linux. The tray icon, desktop shortcuts and start at login are off on macOS; run buddy from Terminal. Phone buddy works as on Windows (keep the Mac awake and online while using it from your phone).
 
 ## Before you start (the short rundown)
 
@@ -234,7 +234,7 @@ Something buddy can do that a plain chat cannot: set a job once and let buddy ru
 buddy --schedule
 ```
 
-Pick **Add a scheduled check-in**, type what to do (for example `check these three sites and tell me what changed`) and when (default: every morning at 8:00; daily/weekday times, every few hours, once later, or a cron schedule). It uses OpenCode's built-in automation scheduler, so it runs while Phone buddy's background service is on - keep your PC awake or use an always-on Linux server. Results appear in a dedicated scheduled chat. If the OpenCode app is paired to Phone buddy, OpenCode can send a phone notification when that chat needs your attention. Check-ins that browse pages need tools allowed while you are away, so Full freedom (`buddy --setup`) gives the smoothest experience.
+Pick **Add a scheduled check-in**, type what to do (for example `check these three sites and tell me what changed`), list the websites it may open (comma-separated, e.g. `example.com, news.ycombinator.com`) and when (default: every morning at 8:00; daily/weekday times, every few hours, once later, or a cron schedule). Each scheduled chat gets its own permissions: only the websites you listed can be opened, and everything else (other sites, searches, files, running programs) is denied. You never need Full freedom for scheduled check-ins. It uses OpenCode's built-in automation scheduler, so it runs while Phone buddy's background service is on - keep your PC awake or use an always-on Linux server. Results appear in a dedicated scheduled chat. If the OpenCode app is paired to Phone buddy, OpenCode can send a phone notification when that chat needs your attention.
 
 ## Ideas to make it your own
 

@@ -85,11 +85,11 @@ fetch_checked() {
     case $base in
         https://*|http://*)
             if command -v curl >/dev/null; then
-                curl -fsSL -o "$downloads/$name" -- "${base%/}/$url_name"
+                curl -fsSL -o "$downloads/$name" "${base%/}/$url_name"
             else
-                wget -qO "$downloads/$name" -- "${base%/}/$url_name"
+                wget -qO "$downloads/$name" "${base%/}/$url_name"
             fi ;;
-        *) cp -- "$base/$name" "$downloads/$name" ;;
+        *) cp "$base/$name" "$downloads/$name" ;;
     esac
     digest=$(sha256_file "$downloads/$name" | tr 'A-Z' 'a-z')
     expected_lower=$(printf '%s' "$expected" | tr 'A-Z' 'a-z')
@@ -141,11 +141,12 @@ install_files() (
     fetch_checked "$pwsh_name" "${BUDDY_TEST_PWSH_SHA256:-$pwsh_hash}" "$pwsh_name"
 
     mkdir -p "$root"
-    lockdir="$root/.install.lock"
-    if ! mkdir "$lockdir" 2>/dev/null; then
+    lock_candidate="$root/.install.lock"
+    if ! mkdir "$lock_candidate" 2>/dev/null; then
         echo 'Another buddy install is running.' >&2
         exit 1
     fi
+    lockdir="$lock_candidate"
     stage=$(mktemp -d "$root/.install.XXXXXXXX")
     mkdir -p "$stage/new/pwsh" "$stage/opencode" "$stage/old"
     echo 'Unpacking buddy.'

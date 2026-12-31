@@ -50,7 +50,19 @@ sed -e "s/__BUDDY_VERSION__/1.0.0/g" -e "s/__BUDDY_ZIP_SHA256__/$buddy_hash/g" \
     "$repo/install.template.sh" > "$work/install.sh"
 
 home="$work/home folder with spaces"
-mkdir -p "$home"
+mkdir -p "$home/.local/share/buddy/.install.lock"
+if /usr/bin/env -i HOME="$home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$work" LANG=C \
+    BUDDY_RELEASE_BASE="$assets" BUDDY_TEST_BUDDY_SHA256="$buddy_hash" \
+    BUDDY_TEST_OPENCODE_SHA256="$runtime_hash" BUDDY_TEST_PWSH_SHA256="$pwsh_hash" \
+    /bin/bash "$work/install.sh" > "$work/locked.log" 2>&1; then
+    echo 'second installer unexpectedly succeeded while another lock existed' >&2
+    exit 1
+fi
+if [ ! -d "$home/.local/share/buddy/.install.lock" ]; then
+    echo 'failed second installer removed the first installer lock' >&2
+    exit 1
+fi
+rmdir "$home/.local/share/buddy/.install.lock"
 if ! /usr/bin/env -i HOME="$home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$work" LANG=C \
     BUDDY_RELEASE_BASE="$assets" BUDDY_TEST_BUDDY_SHA256="$buddy_hash" \
     BUDDY_TEST_OPENCODE_SHA256="$runtime_hash" BUDDY_TEST_PWSH_SHA256="$pwsh_hash" \

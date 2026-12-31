@@ -17,9 +17,15 @@ function Get-BuddyBase64UrlChallenge([string]$Verifier) {
 function Get-BuddyOpenRouterCallbackCode([Net.Sockets.TcpListener]$Listener, [int]$Port, [string]$ExpectedState, [int]$TimeoutSeconds = 300) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $pendingClient = $null
+    $spareClient = $null
     $autoCode = [string]$env:BUDDY_TEST_OPENROUTER_CODE
     if ($autoCode) {
         try {
+            if ($env:BUDDY_TEST_OPENROUTER_SPARE -eq '1') {
+                # Simulate a browser opening a spare connection that sends nothing.
+                $spareClient = [Net.Sockets.TcpClient]::new()
+                $spareClient.Connect('127.0.0.1', $Port)
+            }
             $pendingClient = [Net.WebClient]::new()
             $callbackUrl = "http://127.0.0.1:$Port/callback?code=$([Uri]::EscapeDataString($autoCode))&state=$([Uri]::EscapeDataString($ExpectedState))"
             $null = $pendingClient.DownloadStringTaskAsync($callbackUrl)
@@ -33,20 +39,27 @@ function Get-BuddyOpenRouterCallbackCode([Net.Sockets.TcpListener]$Listener, [in
             if (-not $Listener.Pending()) { Start-Sleep -Milliseconds 100; continue }
             $client = $Listener.AcceptTcpClient()
             try {
-                $stream = $client.GetStream()
-                $stream.ReadTimeout = 3000
-                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::ASCII, $false, 2048, $true)
-                $requestLine = $reader.ReadLine()
-                while ($true) {
-                    $line = $reader.ReadLine()
-                    if ($null -eq $line -or $line -eq '') { break }
+                $requestLine = $null
+                try {
+                    $stream = $client.GetStream()
+                    $stream.ReadTimeout = 3000
+                    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::ASCII, $false, 2048, $true)
+                    $requestLine = $reader.ReadLine()
+                    while ($true) {
+                        $line = $reader.ReadLine()
+                        if ($null -eq $line -or $line -eq '') { break }
+                    }
+                } catch {
+                    Write-BuddyCatch -Context 'reading an OpenRouter callback connection (spare or closed browser connection)' -ErrorRecord $_ -Level 'DEBUG'
+                    continue
                 }
+                if (-not $requestLine) { continue }
                 $path = ''
                 if ($requestLine -match '^\S+\s+(\S+)') { $path = $Matches[1] }
                 $uri = $null
                 $code = ''
                 $state = ''
-                $error = ''
+                $authError = ''
                 if ([Uri]::TryCreate("http://127.0.0.1:$Port$path", [UriKind]::Absolute, [ref]$uri)) {
                     foreach ($pair in $uri.Query.TrimStart('?').Split('&')) {
                         if (-not $pair) { continue }
@@ -55,8 +68,8 @@ function Get-BuddyOpenRouterCallbackCode([Net.Sockets.TcpListener]$Listener, [in
                         switch ($name) {
                             'code' { $code = $decoded }
                             'state' { $state = $decoded }
-                            'error' { $error = $decoded }
-                            'error_description' { $error = $decoded }
+                            'error' { $authError = $decoded }
+                            'error_description' { $authError = $decoded }
                         }
                     }
                 }
@@ -73,7 +86,7 @@ function Get-BuddyOpenRouterCallbackCode([Net.Sockets.TcpListener]$Listener, [in
                 $stream.Write($bytes, 0, $bytes.Length)
                 $stream.Flush()
                 if ($ok) { return $code }
-                if ($error) { throw "OpenRouter sign-in was not approved: $error" }
+                if ($authError) { throw "OpenRouter sign-in was not approved: $authError" }
             } finally {
                 $client.Dispose()
             }
@@ -81,6 +94,7 @@ function Get-BuddyOpenRouterCallbackCode([Net.Sockets.TcpListener]$Listener, [in
         throw 'Timed out waiting for OpenRouter sign-in. Try again.'
     } finally {
         if ($pendingClient) { $pendingClient.Dispose() }
+        if ($spareClient) { $spareClient.Dispose() }
     }
 }
 
