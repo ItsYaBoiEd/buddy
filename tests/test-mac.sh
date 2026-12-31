@@ -27,6 +27,9 @@ if [ -n "${BUDDY_ARCHIVE:-}" ] && [ -n "${BUDDY_DEST:-}" ]; then
     mkdir -p "$BUDDY_DEST"
     /usr/bin/unzip -q "$BUDDY_ARCHIVE" -d "$BUDDY_DEST" || exit 1
 fi
+if [ -n "${BUDDY_TEST_PWSH_LOG:-}" ]; then
+    printf '%s\n' "$*" >> "$BUDDY_TEST_PWSH_LOG"
+fi
 exit 0
 FAKE_PWSH
 chmod +x "$work/pwsh/pwsh"
@@ -94,9 +97,24 @@ if /usr/bin/env -i HOME="$home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$wo
 fi
 echo 'PASS installed buddy menu/help, autostart off and tray off on macOS'
 
+mkdir -p "$root/home/config/opencode" "$home/Library/LaunchAgents"
+printf '{}' > "$root/home/config/opencode/opencode.json"
+printf 'plist' > "$home/Library/LaunchAgents/com.buddy.background.plist"
+pwsh_log="$work/pwsh-calls.log"
+if ! /usr/bin/env -i HOME="$home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$work" LANG=C \
+    BUDDY_TEST_PWSH_LOG="$pwsh_log" /bin/bash "$link" > "$work/launch.log" 2>&1; then
+    cat "$work/launch.log" >&2
+    echo 'buddy launch failed on macOS/bare PATH' >&2
+    exit 1
+fi
+grep -q 'privacy.ps1 retention before' "$pwsh_log" || { echo 'buddy launch did not apply retention before opening' >&2; cat "$pwsh_log" >&2; exit 1; }
+grep -q 'privacy.ps1 retention after' "$pwsh_log" || { echo 'buddy launch did not apply retention after closing' >&2; cat "$pwsh_log" >&2; exit 1; }
+echo 'PASS macOS launch runs chat retention before and after buddy'
+
 printf 'y\n' | /usr/bin/env -i HOME="$home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$work" \
     /bin/bash "$link" --uninstall > "$work/uninstall.log" 2>&1
 test ! -e "$link" || { echo 'uninstall left the buddy symlink' >&2; exit 1; }
 test ! -e "$root" || { echo 'uninstall left the buddy install folder' >&2; exit 1; }
-echo 'PASS macOS uninstall removes the symlink and install folder'
+test ! -e "$home/Library/LaunchAgents/com.buddy.background.plist" || { echo 'uninstall left the startup LaunchAgent' >&2; exit 1; }
+echo 'PASS macOS uninstall removes the symlink, startup LaunchAgent and install folder'
 echo 'All macOS installer checks passed.'

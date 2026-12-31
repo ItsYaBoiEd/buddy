@@ -3,8 +3,8 @@ function Invoke-BuddySwitchToPreset {
     param([string]$PresetName, [string]$AppDir, [bool]$ServerSetup)
     $shell = (Get-Process -Id $PID).Path
     $setup = Join-Path $AppDir 'setup.ps1'
-    if ($ServerSetup) { & $shell -NoProfile -File $setup -SwitchPreset $PresetName -SwitchOnly }
-    else { & $shell -NoProfile -ExecutionPolicy Bypass -File $setup -SwitchPreset $PresetName -SwitchOnly }
+    if ($ServerSetup) { & $shell -NoProfile -File $setup -SwitchPreset $PresetName -SwitchOnly | Out-Host }
+    else { & $shell -NoProfile -ExecutionPolicy Bypass -File $setup -SwitchPreset $PresetName -SwitchOnly | Out-Host }
     return $LASTEXITCODE
 }
 

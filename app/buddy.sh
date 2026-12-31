@@ -69,6 +69,23 @@ BUDDY_SSH
     mv -f "$temp" "$rc"
 )
 
+remove_startup_service() {
+    local unit plist
+    if is_macos; then
+        plist="$HOME/Library/LaunchAgents/com.buddy.background.plist"
+        if command -v launchctl >/dev/null 2>&1; then
+            launchctl bootout "gui/$(id -u)" "$plist" >/dev/null 2>&1 || :
+        fi
+        rm -f "$plist"
+    else
+        unit="$HOME/.config/systemd/user/buddy.service"
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl --user disable --now buddy.service >/dev/null 2>&1 || :
+        fi
+        rm -f "$unit"
+    fi
+}
+
 stop_buddy() {
     local mode=$1 target pattern process_pattern waited
     target="$root/runtime/opencode"
@@ -207,6 +224,7 @@ case ${1:-} in
         fi
         stop_buddy uninstall
         update_bashrc remove
+        remove_startup_service
         rm -f "$HOME/.local/bin/buddy"
         rm -rf "$root" || [[ -e $root ]]
         if [[ -e $root ]]; then
@@ -235,6 +253,7 @@ if [[ ${1:-} == --setup || ! -f $XDG_CONFIG_HOME/opencode/opencode.json ]]; then
     "$root/pwsh/pwsh" -NoProfile -File "$root/app/setup.ps1"
 fi
 stop_buddy launch
+"$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" retention before >/dev/null 2>&1 || :
 cd "$root/work"
 args=("$root/work")
 sessions=$(mktemp "${TMPDIR:-/tmp}/buddy-sessions.XXXXXXXX")
@@ -244,4 +263,9 @@ if "$opencode" session list > "$sessions" 2>/dev/null && grep -q '^ses_' "$sessi
 fi
 rm -f "$sessions"
 trap - EXIT
-exec "$opencode" "${args[@]}"
+set +e
+"$opencode" "${args[@]}"
+buddy_code=$?
+set -e
+"$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" retention after >/dev/null 2>&1 || :
+exit "$buddy_code"

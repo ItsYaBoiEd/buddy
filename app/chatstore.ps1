@@ -291,8 +291,181 @@ function Set-BuddyTrayAutostart([string]$Root, [bool]$Enabled) {
     }
 }
 
+function Get-BuddyServiceScriptPath([string]$Root) {
+    return [IO.Path]::Combine($Root, 'home', 'start-service.sh')
+}
+
+function Write-BuddyServiceScript([string]$Root) {
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    $homeDir = [IO.Path]::Combine($Root, 'home')
+    $scriptPath = Get-BuddyServiceScriptPath $Root
+    $quote = { param([string]$Value) return "'" + $Value.Replace("'", "'\''") + "'" }
+    $work = [IO.Path]::Combine($Root, 'work')
+    $qRoot = & $quote $Root
+    $qConfig = & $quote ([IO.Path]::Combine($homeDir, 'config'))
+    $qData = & $quote ([IO.Path]::Combine($homeDir, 'data'))
+    $qCache = & $quote ([IO.Path]::Combine($homeDir, 'cache'))
+    $qState = & $quote ([IO.Path]::Combine($homeDir, 'state'))
+    $qTmp = & $quote ([IO.Path]::Combine($homeDir, 'tmp'))
+    $qSearch = & $quote ([IO.Path]::Combine($Root, 'app', 'search.json'))
+    $qWork = & $quote $work
+    $qExe = & $quote ([IO.Path]::Combine($Root, 'runtime', 'opencode'))
+    $lines = @(
+        '#!/bin/sh',
+        ('export BUDDY_HOME=' + $qRoot),
+        ('export XDG_CONFIG_HOME=' + $qConfig),
+        ('export XDG_DATA_HOME=' + $qData),
+        ('export XDG_CACHE_HOME=' + $qCache),
+        ('export XDG_STATE_HOME=' + $qState),
+        ('export TMPDIR=' + $qTmp),
+        ('export OPENCODE_CONFIG=' + $qSearch),
+        'export OPENCODE_CONFIG_PROJECT_DISABLE=1',
+        'export OPENCODE_DISABLE_CLAUDE_CODE=1',
+        'export OPENCODE_DISABLE_AUTOUPDATE=1',
+        'export OPENCODE_DISABLE_FREE_MODELS=1',
+        ('mkdir -p "$XDG_CONFIG_HOME/opencode" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$TMPDIR" ' + $qWork),
+        ('cd ' + $qWork),
+        ('exec ' + $qExe + ' serve --service')
+    )
+    $text = ($lines -join "`n") + "`n"
+    $dir = [IO.Path]::GetDirectoryName($scriptPath)
+    if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    $existing = ''
+    if ([IO.File]::Exists($scriptPath)) {
+        try { $existing = [IO.File]::ReadAllText($scriptPath) } catch {
+            Write-BuddyCatch -Context "reading $scriptPath" -ErrorRecord $_ -Root $Root -Level 'DEBUG'
+        }
+    }
+    if ($existing -cne $text) { [IO.File]::WriteAllText($scriptPath, $text, $utf8) }
+    if ($IsLinux -or $IsMacOS) {
+        try { & chmod 700 $scriptPath } catch {
+            Write-BuddyCatch -Context "making $scriptPath executable" -ErrorRecord $_ -Root $Root
+        }
+    }
+    return $scriptPath
+}
+
+function Set-BuddySystemdAutostart([string]$Root, [bool]$Enabled) {
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    $unitDir = if ($env:BUDDY_TEST_SYSTEMD_DIR) { $env:BUDDY_TEST_SYSTEMD_DIR } else { [IO.Path]::Combine($HOME, '.config', 'systemd', 'user') }
+    $unitPath = [IO.Path]::Combine($unitDir, 'buddy.service')
+    $realSystemd = $IsLinux -and $env:BUDDY_TEST_LINUX -ne '1'
+    if (-not $Enabled) {
+        if ($realSystemd) {
+            try { & systemctl --user disable --now buddy.service *> $null } catch {
+                Write-BuddyCatch -Context 'disabling the systemd user service for buddy' -ErrorRecord $_ -Root $Root
+            }
+        }
+        if ([IO.File]::Exists($unitPath)) {
+            try { [IO.File]::Delete($unitPath) } catch {
+                Write-BuddyCatch -Context "deleting $unitPath" -ErrorRecord $_ -Root $Root
+            }
+        }
+        if ($realSystemd) {
+            try { & systemctl --user daemon-reload *> $null } catch {
+                Write-BuddyCatch -Context 'reloading systemd units after removing buddy.service' -ErrorRecord $_ -Root $Root
+            }
+        }
+        return
+    }
+    $scriptPath = Write-BuddyServiceScript $Root
+    if (-not [IO.Directory]::Exists($unitDir)) { $null = [IO.Directory]::CreateDirectory($unitDir) }
+    $unitScript = $scriptPath.Replace('%', '%%').Replace('"', '\"')
+    $unit = @(
+        '[Unit]',
+        'Description=buddy background service (phone and scheduled check-ins)',
+        'After=network-online.target',
+        'Wants=network-online.target',
+        '',
+        '[Service]',
+        'Type=simple',
+        "ExecStart=/bin/sh `"$unitScript`"",
+        'Restart=on-failure',
+        'RestartSec=5',
+        '',
+        '[Install]',
+        'WantedBy=default.target'
+    ) -join "`n"
+    [IO.File]::WriteAllText($unitPath, $unit + "`n", $utf8)
+    if ($realSystemd) {
+        try {
+            $exe = [IO.Path]::Combine($Root, 'runtime', 'opencode')
+            if ([IO.File]::Exists($exe)) { & $exe service stop *> $null }
+            & systemctl --user daemon-reload *> $null
+            $reload = $LASTEXITCODE
+            & systemctl --user enable --now buddy.service *> $null
+            $enable = $LASTEXITCODE
+            if ($reload -ne 0 -or $enable -ne 0) {
+                Write-BuddyLog -Message "enabling buddy.service failed (daemon-reload $reload, enable $enable)" -Level 'WARN' -Root $Root
+                Write-Host 'Could not start the systemd user service now. Run: systemctl --user enable --now buddy.service'
+                if ([IO.File]::Exists($exe)) { & $exe service start *> $null }
+            }
+            $lingerUser = if ($env:USER) { $env:USER } else { [Environment]::UserName }
+            & loginctl enable-linger $lingerUser *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Write-BuddyLog -Message 'loginctl enable-linger failed; check-ins start after login until lingering is enabled' -Level 'WARN' -Root $Root
+                Write-Host "To keep check-ins running after a reboot without logging in, run: sudo loginctl enable-linger $lingerUser"
+            }
+        } catch {
+            Write-BuddyCatch -Context 'enabling the systemd user service for buddy' -ErrorRecord $_ -Root $Root
+        }
+    }
+}
+
+function Set-BuddyLaunchAgentAutostart([string]$Root, [bool]$Enabled) {
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    $plistDir = if ($env:BUDDY_TEST_LAUNCHAGENTS_DIR) { $env:BUDDY_TEST_LAUNCHAGENTS_DIR } else { [IO.Path]::Combine($HOME, 'Library', 'LaunchAgents') }
+    $plistPath = [IO.Path]::Combine($plistDir, 'com.buddy.background.plist')
+    $realMac = $IsMacOS -and $env:BUDDY_TEST_MACOS -ne '1'
+    if (-not $Enabled) {
+        if ($realMac) {
+            try { $uid = (& id -u).Trim(); & launchctl bootout "gui/$uid" $plistPath *> $null } catch {
+                Write-BuddyCatch -Context 'unloading the buddy LaunchAgent' -ErrorRecord $_ -Root $Root
+            }
+        }
+        if ([IO.File]::Exists($plistPath)) {
+            try { [IO.File]::Delete($plistPath) } catch {
+                Write-BuddyCatch -Context "deleting $plistPath" -ErrorRecord $_ -Root $Root
+            }
+        }
+        return
+    }
+    $scriptPath = Write-BuddyServiceScript $Root
+    if (-not [IO.Directory]::Exists($plistDir)) { $null = [IO.Directory]::CreateDirectory($plistDir) }
+    $logDir = [IO.Path]::Combine($Root, 'home', 'logs')
+    if (-not [IO.Directory]::Exists($logDir)) { $null = [IO.Directory]::CreateDirectory($logDir) }
+    $logFile = [IO.Path]::Combine($logDir, 'schedule-service.log')
+    $escape = { param([string]$Value) [Security.SecurityElement]::Escape($Value) }
+    $plist = @(
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        '<dict>',
+        '  <key>Label</key><string>com.buddy.background</string>',
+        '  <key>ProgramArguments</key>',
+        '  <array><string>/bin/sh</string><string>' + (& $escape $scriptPath) + '</string></array>',
+        '  <key>RunAtLoad</key><true/>',
+        '  <key>StandardOutPath</key><string>' + (& $escape $logFile) + '</string>',
+        '  <key>StandardErrorPath</key><string>' + (& $escape $logFile) + '</string>',
+        '</dict>',
+        '</plist>'
+    ) -join "`n"
+    [IO.File]::WriteAllText($plistPath, $plist + "`n", $utf8)
+    if ($realMac) {
+        try {
+            $uid = (& id -u).Trim()
+            & launchctl bootout "gui/$uid" $plistPath *> $null
+            & launchctl bootstrap "gui/$uid" $plistPath *> $null
+            if ($LASTEXITCODE -ne 0) { Write-BuddyLog -Message "launchctl bootstrap failed with exit code $LASTEXITCODE" -Level 'WARN' -Root $Root }
+        } catch {
+            Write-BuddyCatch -Context 'loading the buddy LaunchAgent' -ErrorRecord $_ -Root $Root
+        }
+    }
+}
+
 function Set-BuddyPhoneAutostart([string]$Root, [bool]$Enabled) {
-    if ($IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1') { return }
+    if ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1') { Set-BuddySystemdAutostart $Root $Enabled; return }
+    if ($IsMacOS -or $env:BUDDY_TEST_MACOS -eq '1') { Set-BuddyLaunchAgentAutostart $Root $Enabled; return }
     $startup = $env:BUDDY_TEST_STARTUP_DIR
     if (-not $startup) { $startup = [Environment]::GetFolderPath('Startup') }
     if (-not $startup) { return }

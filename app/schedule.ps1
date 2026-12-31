@@ -1,12 +1,45 @@
 # Scheduled check-ins powered by OpenCode automations.
 
+function Format-BuddyApiArgument([string]$Value) {
+    if ($Value -eq '' -or $Value -match '[\s"]') { return '"' + ($Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+    return $Value
+}
+
 function Invoke-BuddyOpenCodeApi([string]$Root, [string]$Method, [string]$Path, $Body = $null) {
     $exe = Get-BuddyRuntimeExe $Root
     if (-not [IO.File]::Exists($exe)) { throw 'buddy runtime is missing. Run the install line again.' }
-    $arguments = @('api', $Method, $Path)
-    if ($null -ne $Body) { $arguments += @('-d', ($Body | ConvertTo-Json -Depth 10 -Compress)) }
-    $output = & $exe @arguments 2>&1
-    $code = $LASTEXITCODE
+    $jsonBody = if ($null -ne $Body) { $Body | ConvertTo-Json -Depth 10 -Compress } else { $null }
+    if ($env:OS -eq 'Windows_NT' -and $PSVersionTable.PSVersion.Major -lt 6) {
+        # Windows PowerShell 5.1 strips quotes from JSON passed to native commands; start it with a quoted command line.
+        $parts = @('api', $Method, $Path)
+        if ($null -ne $jsonBody) { $parts += @('-d', $jsonBody) }
+        $argLine = @($parts | ForEach-Object { Format-BuddyApiArgument ([string]$_) }) -join ' '
+        $tempDir = [IO.Path]::Combine($Root, 'home', 'tmp')
+        if (-not [IO.Directory]::Exists($tempDir)) { $null = [IO.Directory]::CreateDirectory($tempDir) }
+        $id = [guid]::NewGuid().ToString('N')
+        $outFile = [IO.Path]::Combine($tempDir, "api-$id.out")
+        $errFile = [IO.Path]::Combine($tempDir, "api-$id.err")
+        try {
+            $process = Start-Process -FilePath $exe -ArgumentList $argLine -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            $code = $process.ExitCode
+            $output = @()
+            if ([IO.File]::Exists($outFile)) { $output += [IO.File]::ReadAllLines($outFile) }
+            if ([IO.File]::Exists($errFile)) { $output += [IO.File]::ReadAllLines($errFile) }
+        } finally {
+            foreach ($tempFile in $outFile, $errFile) {
+                if ([IO.File]::Exists($tempFile)) {
+                    try { [IO.File]::Delete($tempFile) } catch {
+                        Write-BuddyCatch -Context "deleting API temp file $tempFile" -ErrorRecord $_ -Root $Root -Level 'DEBUG'
+                    }
+                }
+            }
+        }
+    } else {
+        $arguments = @('api', $Method, $Path)
+        if ($null -ne $jsonBody) { $arguments += @('-d', $jsonBody) }
+        $output = & $exe @arguments 2>&1
+        $code = $LASTEXITCODE
+    }
     $text = (($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine).Trim()
     if ($code -ne 0) {
         $detail = $text
@@ -27,10 +60,17 @@ function Start-BuddyAutomationService([string]$Root) {
     $logDir = [IO.Path]::Combine($Root, 'home', 'logs')
     if (-not [IO.Directory]::Exists($logDir)) { $null = [IO.Directory]::CreateDirectory($logDir) }
     $logFile = [IO.Path]::Combine($logDir, 'schedule-service.log')
-    & $exe service start *> $logFile
-    $code = $LASTEXITCODE
+    if ($env:OS -eq 'Windows_NT') {
+        # A hidden process gets its own console, so the detached service never holds the caller's output pipe.
+        $process = Start-Process -FilePath $exe -ArgumentList 'service start' -WindowStyle Hidden -PassThru
+        $process.WaitForExit()
+        $code = $process.ExitCode
+    } else {
+        & $exe service start *> $logFile
+        $code = $LASTEXITCODE
+    }
     if ($code -ne 0) { throw 'Could not start the buddy background service.' }
-    Write-BuddyLog 'background service ready for scheduled check-ins' 'INFO' $Root
+    Write-BuddyLog -Message 'background service ready for scheduled check-ins' -Level 'INFO' -Root $Root
 }
 
 function ConvertTo-BuddyClockTime([string]$Text) {
@@ -154,6 +194,24 @@ function Select-BuddySchedule([string]$Root, [string]$Prompt = 'Which number?') 
     return $items[$number - 1]
 }
 
+function Confirm-BuddyCheckInStartup([string]$Root) {
+    $settings = Read-BuddySettings $Root
+    $autostart = [bool]($settings.Contains('phoneAutostart') -and $settings.phoneAutostart)
+    if ($autostart) {
+        Write-Host 'Start at login is on, so scheduled check-ins keep running after a restart.'
+        return
+    }
+    $answer = (Read-Host 'Start buddy automatically at login so scheduled check-ins keep running after a restart? (Y/n)').Trim()
+    if ($answer -match '^(?i)n(o)?$') {
+        Write-Host 'Start at login is off. Keep Phone buddy running, or run buddy --phone start after a restart so check-ins keep running.'
+        return
+    }
+    $settings['phoneAutostart'] = $true
+    Save-BuddySettings $Root $settings
+    Set-BuddyPhoneAutostart $Root $true
+    Write-Host 'Start at login is on. Scheduled check-ins will keep running after a restart.'
+}
+
 function Add-BuddyScheduledCheckIn([string]$Root) {
     Write-Host 'What should buddy check or do? For example: check these three sites and tell me what changed.'
     $task = (Read-Host 'Task').Trim()
@@ -186,7 +244,7 @@ function Add-BuddyScheduledCheckIn([string]$Root) {
         Start-BuddyAutomationService $Root
         $work = [IO.Path]::Combine($Root, 'work')
         $name = if ($task.Length -gt 48) { $task.Substring(0, 48).Trim() + '...' } else { $task }
-        $sessionJson = Invoke-BuddyOpenCodeApi $Root 'POST' '/api/session' @{ title = "Scheduled: $name"; directory = $work; permissions = $permissions }
+        $sessionJson = Invoke-BuddyOpenCodeApi $Root 'POST' '/api/session' @{ title = "Scheduled: $name"; location = @{ directory = $work }; permissions = $permissions }
         $session = (ConvertFrom-Json -InputObject $sessionJson).data
         $sessionId = [string]$session.id
         if (-not $sessionId) { throw 'OpenCode did not create a chat for the schedule.' }
@@ -206,7 +264,8 @@ function Add-BuddyScheduledCheckIn([string]$Root) {
         if ($allowedHosts.Count) { Write-Host "Locked to these websites only: $($allowedHosts -join ', '). Everything else is denied." }
         else { Write-Host 'No websites are allowed for this scheduled chat.' }
         if ($next) { Write-Host "Next run: $next." }
-        Write-Host 'Keep Phone buddy running while you are away. The result appears in the scheduled chat; if the OpenCode app is paired to Phone buddy, OpenCode can send a phone notification when that chat needs attention.'
+        Confirm-BuddyCheckInStartup $Root
+        Write-Host 'The result appears in the scheduled chat; if the OpenCode app is paired to Phone buddy, OpenCode can send a phone notification when that chat needs attention.'
     } catch {
         Write-Host "Could not add the scheduled check-in: $($_.Exception.Message)"
     }

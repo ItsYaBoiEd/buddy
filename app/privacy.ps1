@@ -109,6 +109,11 @@ function Show-PrivacySummary {
 }
 
 switch ($actionName) {
+    'retention' {
+        $stage = ([string]$Extra).ToLowerInvariant()
+        if ($stage -notin 'before', 'after') { $stage = 'before' }
+        Invoke-BuddyRetention -Root $root -Stage $stage
+    }
     'show' {
         Show-PrivacySummary
     }
@@ -145,7 +150,7 @@ switch ($actionName) {
                     $failed += "$sessionId (could not write file)"
                 }
             } else {
-                Write-BuddyLog "exporting chat $sessionId failed with exit code $($result.Code)" 'WARN' $root
+                Write-BuddyLog -Message "exporting chat $sessionId failed with exit code $($result.Code)" -Level 'WARN' -Root $root
                 $failed += "$sessionId (exit $($result.Code))"
             }
         }

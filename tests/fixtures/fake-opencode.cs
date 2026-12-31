@@ -26,6 +26,48 @@ class FakeOpencode
         var capture = new { args, cwd = Environment.CurrentDirectory, env };
         string captureFile = Environment.GetEnvironmentVariable("BUDDY_TEST_CAPTURE");
         string json = new JavaScriptSerializer().Serialize(capture);
+        if (args.Length > 0 && args[0] == "api")
+        {
+            string method = args.Length > 1 ? args[1] : "";
+            string path = args.Length > 2 ? args[2] : "";
+            string body = null;
+            for (int i = 3; i < args.Length - 1; i++) { if (args[i] == "-d") { body = args[i + 1]; } }
+            var apiRecord = new Dictionary<string, object> { { "method", method }, { "path", path }, { "body", body } };
+            File.AppendAllText(captureFile + ".api", new JavaScriptSerializer().Serialize(apiRecord) + "\n");
+            string name = "Scheduled check-in";
+            if (!string.IsNullOrEmpty(body))
+            {
+                try
+                {
+                    var parsedBody = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body);
+                    object value;
+                    if (parsedBody != null && parsedBody.TryGetValue("name", out value) && value != null) { name = (string)value; }
+                }
+                catch (Exception)
+                {
+                    name = "Scheduled check-in";
+                }
+            }
+            string escapedName = name.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            if (method == "GET" && path == "/api/experimental/automation")
+            {
+                Console.WriteLine("{\"data\":[]}");
+                return 0;
+            }
+            if (method == "POST" && path == "/api/session")
+            {
+                Console.WriteLine("{\"data\":{\"id\":\"ses_scheduled_fixture\",\"title\":\"" + escapedName + "\"}}");
+                return 0;
+            }
+            if (method == "POST" && path == "/api/experimental/automation")
+            {
+                Console.WriteLine("{\"data\":{\"id\":\"aut_fixture\",\"name\":\"" + escapedName + "\",\"status\":\"active\",\"nextDueAt\":1790000000000}}");
+                return 0;
+            }
+            if (method == "DELETE") { return 0; }
+            Console.WriteLine("{\"data\":{\"id\":\"aut_fixture\",\"name\":\"" + escapedName + "\",\"status\":\"active\",\"lastOutcome\":\"ok\",\"lastOutput\":\"fixture\"}}");
+            return 0;
+        }
         if (args.Length > 1 && args[0] == "session" && args[1] == "delete")
         {
             File.AppendAllText(captureFile + ".deletes", json + "\n");

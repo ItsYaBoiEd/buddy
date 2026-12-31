@@ -2,11 +2,16 @@
 
 function Invoke-BuddyMenuScript([string]$AppDir, [string]$Script, [string[]]$Arguments = @()) {
     $shell = (Get-Process -Id $PID).Path
-    $arguments = @('-NoProfile')
-    if ($env:OS -eq 'Windows_NT') { $arguments += @('-ExecutionPolicy', 'Bypass') }
-    $arguments += @('-File', [IO.Path]::Combine($AppDir, $Script)) + $Arguments
-    & $shell @arguments
-    return $LASTEXITCODE
+    $launchArgs = @('-NoProfile')
+    if ($env:OS -eq 'Windows_NT') { $launchArgs += @('-ExecutionPolicy', 'Bypass') }
+    $launchArgs += @('-File', [IO.Path]::Combine($AppDir, $Script)) + $Arguments
+    $quoted = @($launchArgs | ForEach-Object {
+        $text = [string]$_
+        if ($text -eq '' -or $text -match '[\s"]') { '"' + ($text -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $text }
+    }) -join ' '
+    $process = Start-Process -FilePath $shell -ArgumentList $quoted -NoNewWindow -PassThru
+    $process.WaitForExit()
+    return $process.ExitCode
 }
 
 function Invoke-BuddyMenuAction {
