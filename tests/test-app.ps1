@@ -34,7 +34,7 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'openrouter.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'menu.ps1', 'schedule.ps1', 'hub.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'openrouter.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'menu.ps1', 'schedule.ps1', 'hub.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'personality.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
@@ -259,7 +259,8 @@ function Check-ModelSwitch {
     [IO.File]::WriteAllText((Join-Path $configDir 'persona.md'), 'Persona fixture.', $utf8)
     [IO.File]::WriteAllText((Join-Path $configDir 'style.md'), 'Simple style fixture.', $utf8)
     [IO.File]::WriteAllText((Join-Path $configDir 'notes.md'), 'Notes fixture.', $utf8)
-    [IO.File]::WriteAllText($settingsFile, (ConvertTo-Json @{ provider = 'Local preset'; baseURL = $url; model = 'fixture-chat'; level = 'ask'; tools = $true; retention = 'keep'; phoneAutostart = $false; beginnerMode = $false; useCase = 'writing'; simpleMode = $true; handoffAfter = 3 }), $utf8)
+    [IO.File]::WriteAllText((Join-Path $configDir 'personality.md'), (Get-BuddyPersonalityText $app 'bro'), $utf8)
+    [IO.File]::WriteAllText($settingsFile, (ConvertTo-Json @{ provider = 'Local preset'; baseURL = $url; model = 'fixture-chat'; level = 'ask'; tools = $true; retention = 'keep'; phoneAutostart = $false; beginnerMode = $false; useCase = 'writing'; simpleMode = $true; personality = 'bro'; handoffAfter = 3 }), $utf8)
     $answers = Join-Path $temp 'switch answers.json'
     [IO.File]::WriteAllText($answers, (ConvertTo-Json -InputObject @($key, '')), $utf8)
     $driver = Join-Path $temp 'switch-driver.ps1'
@@ -289,7 +290,11 @@ exit $LASTEXITCODE
     $text = $out -join "`n"
     Assert ($text.Contains('Second preset key page') -and $text.Contains('Key accepted: the provider replied.') -and $text.Contains('Switched to Second preset - model second-chat.') -and $text.Contains('All set.') -and -not $text.Contains('Phone buddy: open the link')) 'quick switch checks the key and switches without phone pairing'
     $settings = Read-Json $settingsFile
-    Assert ($settings.provider -ceq 'Second preset' -and $settings.baseURL -ceq "$url/second" -and $settings.model -ceq 'second-chat' -and $settings.level -ceq 'ask' -and $settings.useCase -ceq 'writing' -and $settings.simpleMode -eq $true -and $settings.handoffAfter -eq 3) 'quick switch saves the new provider and keeps persona and handoff settings'
+    Assert ($settings.provider -ceq 'Second preset' -and $settings.baseURL -ceq "$url/second" -and $settings.model -ceq 'second-chat' -and $settings.level -ceq 'ask' -and $settings.useCase -ceq 'writing' -and $settings.simpleMode -eq $true -and $settings.handoffAfter -eq 3 -and $settings.personality -ceq 'bro') 'quick switch saves the new provider and keeps persona, Bro personality and handoff settings'
+    Assert (([IO.File]::ReadAllText((Join-Path $configDir 'personality.md'))).Contains('Personality: Bro')) 'quick switch keeps the Bro personality file'
+    $out = Invoke-Prompts @('', '', '', '', '', '', '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'rerun setup keeps Bro default'
+    Assert ($out -ccontains 'PROMPT Personality [2]' -and (Read-Json $settingsFile).personality -ceq 'bro' -and ([IO.File]::ReadAllText((Join-Path $configDir 'personality.md'))).Contains('Personality: Bro')) 'rerunning setup offers Bro as the saved default and keeps it'
     $json = Read-Json (Join-Path $configDir 'opencode.json')
     Assert (($json.instructions -join ',') -ceq 'level.md,persona.md,personality.md,style.md,notes.md' -and ([IO.File]::ReadAllText((Join-Path $configDir 'persona.md'))).Contains('writing') -and [IO.File]::ReadAllText((Join-Path $configDir 'style.md')) -ceq 'Simple style fixture.') 'quick switch writes the writing persona and preserves style and notes instructions'
     Assert ($json.compaction.auto -eq $true -and $json.compaction.buffer -ceq '25%') 'setup preserves the compaction setting'

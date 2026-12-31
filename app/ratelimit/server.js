@@ -1,9 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { logBuddy } from "../logging.js"
+import { personalityMessage } from "../personality.js"
 
 const friendly = "You're out of free requests for now. Wait a bit and try again, or on your PC run buddy --models to switch to another free model, or buddy --setup to add another provider or paid key."
-const serverError = ["server_error", "service_error", "The AI service had a problem on its side. Wait a minute and try again. If it keeps happening, on your PC run buddy --models to switch provider, or buddy --status."]
+const friendlyBro = "BRO. We burned through the whole fuckin' thing. We're broke broke. buddy --models, let's go scam a free tier off someone else."
+const serverError = ["server_error", "service_error", "The AI service had a problem on its side. Wait a minute and try again. If it keeps happening, on your PC run buddy --models to switch provider, or buddy --status.", "Their server's on its ass, bro. Not us. We're beautiful."]
 
 function isRateLimit(status, message) {
   return status === 429 || /rate.?limit|too many requests|quota|insufficient.?quota/i.test(message || "")
@@ -133,9 +135,9 @@ function replaceBody(event, status, type, code, message) {
 }
 
 const translations = new Map([
-  [401, ["authentication_error", "invalid_api_key", "Your AI key was rejected. On your PC run buddy --setup to check or replace the key."]],
-  [403, ["permission_error", "invalid_api_key", "The AI service refused this key. On your PC run buddy --setup to check or replace the key."]],
-  [402, ["insufficient_credits", "payment_required", "This AI service needs credit or payment to continue. On your PC run buddy --setup to switch to a free provider or add another key."]],
+  [401, ["authentication_error", "invalid_api_key", "Your AI key was rejected. On your PC run buddy --setup to check or replace the key.", "Nah this key is cooked, bro. Fully cooked. buddy --setup, go again."]],
+  [403, ["permission_error", "invalid_api_key", "The AI service refused this key. On your PC run buddy --setup to check or replace the key.", "Nah this key is cooked, bro. Fully cooked. buddy --setup, go again."]],
+  [402, ["insufficient_credits", "payment_required", "This AI service needs credit or payment to continue. On your PC run buddy --setup to switch to a free provider or add another key.", "BRO. We burned through the whole fuckin' thing. We're broke broke. buddy --models, let's go scam a free tier off someone else."]],
   [500, serverError],
   [502, serverError],
   [503, serverError],
@@ -176,7 +178,10 @@ export default {
             try {
               await ctx.session.synthetic({
                 sessionID: event.sessionID,
-                text: `Heads up: you're close to the free limit (about ${Math.floor(remaining)} requests left on this model). Type /models in buddy to switch models, or on your PC run buddy --models or buddy --status.`,
+                text: personalityMessage(
+                  `Heads up: you're close to the free limit (about ${Math.floor(remaining)} requests left on this model). Type /models in buddy to switch models, or on your PC run buddy --models or buddy --status.`,
+                  `Heads up bro: you're running low on free requests (about ${Math.floor(remaining)} left on this model). Type /models in buddy to switch models, or on your PC run buddy --models or buddy --status.`,
+                ),
               })
             } catch (error) {
               logBuddy("WARN", "buddy-ratelimit posting the low-limit warning", error)
@@ -191,12 +196,12 @@ export default {
             limitRequests: headerNumber(headers, ["x-ratelimit-limit-requests", "x-ratelimit-limit"]),
             resetRequests: headerText(headers, ["x-ratelimit-reset-requests", "x-ratelimit-reset"]),
           })
-          replaceBody(event, 429, "rate_limit_error", "rate_limit_exceeded", friendly)
+          replaceBody(event, 429, "rate_limit_error", "rate_limit_exceeded", personalityMessage(friendly, friendlyBro))
           return
         }
         const known = translations.get(status)
         if (known) {
-          replaceBody(event, status, known[0], known[1], known[2])
+          replaceBody(event, status, known[0], known[1], known[3] ? personalityMessage(known[2], known[3]) : personalityMessage(known[2], known[2]))
           return
         }
         if (status === 400 || status === 404) {
@@ -205,9 +210,9 @@ export default {
             logBuddy("DEBUG", "buddy-ratelimit reading the provider error body", error)
           }
           if (status === 404 && /model|not found|no endpoints|does not exist/i.test(text)) {
-            replaceBody(event, 404, "model_not_found", "model_not_found", "That model isn't available with this provider right now. On your PC run buddy --models to switch to another free model, or buddy --setup to check your provider.")
+            replaceBody(event, 404, "model_not_found", "model_not_found", personalityMessage("That model isn't available with this provider right now. On your PC run buddy --models to switch to another free model, or buddy --setup to check your provider.", "That model's not here, bro. buddy --models to pick another one."))
           } else if (status === 400 && /context.?length|maximum context|too many tokens|context_length_exceeded|prompt is too long|input is too long/i.test(text)) {
-            replaceBody(event, 400, "invalid_request_error", "context_length_exceeded", "This chat is too long for this model. Start a new chat with /new, or switch to another model with /models. On your PC, buddy --models shows other free options.")
+            replaceBody(event, 400, "invalid_request_error", "context_length_exceeded", personalityMessage("This chat is too long for this model. Start a new chat with /new, or switch to another model with /models. On your PC, buddy --models shows other free options.", "Bro I don't even remember how this started. /new. Clean slate. I love you."))
           }
         }
       } catch (error) {
@@ -223,8 +228,8 @@ export default {
           if (event.error && typeof event.error.message === "string") {
             try {
               event.error.message = status === 402
-                ? "This AI service needs credit or payment. Run buddy --setup on your PC to switch provider or add a key."
-                : "Your AI key was rejected. Run buddy --setup on your PC to check or replace the key."
+                ? personalityMessage("This AI service needs credit or payment. Run buddy --setup on your PC to switch provider or add a key.", "BRO. We're broke broke. buddy --setup, switch provider or add a key.")
+                : personalityMessage("Your AI key was rejected. Run buddy --setup on your PC to check or replace the key.", "Nah this key is cooked, bro. Fully cooked. buddy --setup, go again.")
             } catch (error) {
               logBuddy("DEBUG", "buddy-ratelimit rewriting an error message", error)
             }
@@ -233,7 +238,7 @@ export default {
           return
         }
         if (event.error && typeof event.error.message === "string" && /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network|socket hang up/i.test(event.error.message)) {
-          try { event.error.message = "Couldn't reach the AI service. Check your internet connection and try again. If it keeps happening, run buddy --doctor on your PC." } catch (error) {
+          try { event.error.message = personalityMessage("Couldn't reach the AI service. Check your internet connection and try again. If it keeps happening, run buddy --doctor on your PC.", "Bro there's no internet. What do you want me to do, guess? Sort your wifi.") } catch (error) {
             logBuddy("DEBUG", "buddy-ratelimit rewriting a network error message", error)
           }
           event.decision = { retry: false }

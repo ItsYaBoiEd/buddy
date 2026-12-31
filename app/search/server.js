@@ -2,9 +2,11 @@ import { appendFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from
 import { join } from "node:path"
 import { Buffer } from "node:buffer"
 import { logBuddy } from "../logging.js"
+import { personalityMessage } from "../personality.js"
 
 const api = "https://api.keenable.ai"
 const busy = "Search is busy right now. Try again in a minute, or add a free Keenable key with buddy --setup."
+const busyBro = "Search is having a moment, bro. Try again in a minute, or add a free Keenable key with buddy --setup."
 const MAX_RESULTS = 8
 const MAX_URL = 2048
 const MAX_TITLE = 200
@@ -255,7 +257,7 @@ export default {
             return results
           } catch (error) {
             logBuddy("WARN", "buddy web search Tavily fallback failed", error)
-            throw new Error(busy)
+            throw new Error(personalityMessage(busy, busyBro))
           }
         } finally {
           try {

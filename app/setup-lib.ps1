@@ -78,7 +78,7 @@ function Show-BuddyPresetKeyPage($Preset) {
 }
 
 function Read-BuddyPersonalityChoice {
-    param([string]$AppDir, [string]$Previous = '', [string]$Saved = '', [bool]$SkipPrompt = $false)
+    param([string]$AppDir, $Previous = $null, $Saved = $null, [bool]$SkipPrompt = $false)
     $items = @(Get-BuddyPersonalities $AppDir)
     $defaultId = 'friendly'
     if ($Saved -and $Saved.PSObject.Properties['personality'] -and $Saved.personality) { $defaultId = [string]$Saved.personality }

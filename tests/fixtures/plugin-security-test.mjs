@@ -175,7 +175,31 @@ async function searchTest() {
     assert.equal(zeroHits, 2)
     assert.equal(second[0].url, "https://ok.example/")
   })
-  console.log("PASS search sanitization, Retry-After cap/zero, safe logging and response size cap")
+  // Bro personality gets Bro-flavoured search errors.
+  const base6 = mkdtempSync(join(tmpdir(), "buddy-sec-bro-"))
+  process.env.XDG_CONFIG_HOME = join(base6, "config")
+  process.env.XDG_STATE_HOME = join(base6, "state")
+  process.env.XDG_CACHE_HOME = join(base6, "cache")
+  for (const dir of [join(base6, "config", "opencode"), join(base6, "state"), join(base6, "cache")]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(base6, "buddy-settings.json"), JSON.stringify({ personality: "bro" }))
+  delete process.env.BUDDY_KEENABLE_KEY
+  await withSearchServer((req, res) => {
+    req.resume()
+    req.on("end", () => { res.writeHead(503); res.end("busy") })
+  }, async (origin) => {
+    process.env.BUDDY_TEST_KEENABLE_ORIGIN = origin
+    const plugin = (await load("search/server.js")).default
+    let provider
+    const ctx = {
+      websearch: {
+        transform: (fn) => fn({ add: (p) => { provider = p } }),
+        query: async () => { throw new Error("tavily down") },
+      },
+    }
+    plugin.setup(ctx)
+    await assert.rejects(() => provider.execute({ query: "test" }, { signal: new AbortController().signal }), /Search is having a moment, bro/)
+  })
+  console.log("PASS search sanitization, Retry-After cap/zero, safe logging, response size cap and Bro error wording")
 }
 
 async function ratelimitTest() {
@@ -209,7 +233,30 @@ async function ratelimitTest() {
   const corruptProvider = { request: { url: "https://api.example.test/v1/chat/completions" }, response: new Response(JSON.stringify({ error: { message: "The model does not exist" } }), { status: 404, headers: { "content-type": "application/json" } }) }
   await hooks["http.response"](corruptProvider)
   assert.ok((await corruptProvider.response.json()).error.message.includes("model isn't available"))
-  console.log("PASS rate-limit hook only rewrites configured provider hosts and falls back when the config is corrupt")
+  // Bro personality keeps the same error types/codes but uses Bro wording.
+  writeFileSync(join(base, "buddy-settings.json"), JSON.stringify({ baseURL: "https://api.example.test/v1", personality: "bro" }))
+  const broCases = [
+    [404, "model_not_found", "The model does not exist", "That model's not here, bro"],
+    [429, "rate_limit_exceeded", "slow down", "We burned through the whole fuckin' thing"],
+    [402, "payment_required", "broke", "We burned through the whole fuckin' thing"],
+    [500, "service_error", "crash", "Their server's on its ass, bro"],
+    [401, "invalid_api_key", "bad key", "this key is cooked, bro"],
+  ]
+  for (const [status, code, body, phrase] of broCases) {
+    const response = { request: { url: "https://api.example.test/v1/chat/completions" }, response: new Response(body, { status }) }
+    await hooks["http.response"](response)
+    const json = await response.response.json()
+    assert.equal(json.error.code, code)
+    assert.ok(json.error.message.includes(phrase), `${status} Bro message: ${json.error.message}`)
+    assert.ok(!json.error.message.startsWith("You're out of free requests"), `${status} used friendly wording`)
+  }
+  let retryEvent = { error: { status: 402, type: "insufficient_credits", message: "broke" } }
+  await hooks["retry"](retryEvent)
+  assert.ok(retryEvent.error.message.includes("We're broke broke"))
+  retryEvent = { error: { status: 0, type: "network", message: "fetch failed" } }
+  await hooks["retry"](retryEvent)
+  assert.ok(retryEvent.error.message.includes("Bro there's no internet"))
+  console.log("PASS rate-limit hook only rewrites configured provider hosts, falls back when the config is corrupt, and speaks Bro when Bro is selected")
 }
 
 async function compactionTest() {
@@ -302,6 +349,12 @@ async function guardTest() {
     await hook(event)
     assert.equal(event.effect, "deny")
     assert.ok(event.message.includes("blocked"))
+    writeFileSync(join(base, "buddy-settings.json"), JSON.stringify({ level: "ask", personality: "bro" }))
+    const broEvent = { action: "webfetch", resources: ["https://127.0.0.1/secret"], effect: "allow", message: "" }
+    await hook(broEvent)
+    assert.equal(broEvent.effect, "deny")
+    assert.ok(broEvent.message.includes("ORDERS"))
+    writeLevel("ask")
     const searchEvent = { action: "websearch", resources: ["private chat text"], effect: "allow", message: "" }
     await hook(searchEvent)
     assert.equal(searchEvent.effect, "ask")
