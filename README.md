@@ -2,9 +2,11 @@
 
 [![CI](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml/badge.svg)](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml)
 
-![20-second buddy demo: install, scan the QR code, and ask from your phone](docs/demo.gif)
-
-[Watch the 20-second demo as MP4](docs/demo.mp4): install on the PC, scan the QR code with the OpenCode app, and ask from your phone.
+<p><picture>
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/bro-levels-phone.avif">
+  <source type="image/avif" srcset="docs/loops/bro-levels.avif">
+  <img src="docs/loops/bro-levels.png" alt="buddy answers the same question at all five bro levels, from a friend of a friend to a brother from another mother" width="100%">
+</picture></p>
 
 A friendly AI research companion for your PC **and** your phone (Windows, macOS beta, and Linux). Ask it anything from the buddy window, or scan its QR code with the OpenCode app on your phone and keep talking from there. It can search the web for you, and your chats stay together.
 
@@ -20,6 +22,12 @@ send to your AI provider, what the model produces, and what you do with it. By i
 accept this. See [LICENSE](LICENSE) for the full licence text.
 
 ## Install (Windows 11)
+
+<p><picture>
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/install-phone.avif">
+  <source type="image/avif" srcset="docs/loops/install.avif">
+  <img src="docs/loops/install.png" alt="One line pasted into PowerShell installs buddy and starts it" width="100%">
+</picture></p>
 
 1. Press Start, type `powershell`, and open **Windows PowerShell**. You should see a prompt starting with `PS C:\`. (If you opened Command Prompt instead, type `powershell` and press Enter first.)
 2. Paste this line with Ctrl+V (or right-click inside the window and choose Paste), then press Enter:
@@ -54,6 +62,11 @@ macOS support is **beta**: the installer is tested on macOS CI with `/bin/bash` 
 - **Your key is yours.** On Windows your AI key and web-search key are stored in **Windows Credential Manager** (generic credentials scoped to your Windows user and this buddy folder) and are read only when buddy starts, into the buddy process and its phone service. Older DPAPI key files migrate automatically on launch or `--setup`. On Linux and macOS they are private `chmod 600` files. Never share or sync your buddy folder or keys.
 - **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
 - **Freedom levels:** Chat and search only; Ask first (default - asks before searching the web, opening web pages and anything outside its folder); Full freedom (can do anything your Windows account can, including reading keys, opening local/private links and changing buddy's files - use only when you trust the request). You can change this later with `buddy --setup`.
+  <p><picture>
+    <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/asks-first-phone.avif">
+    <source type="image/avif" srcset="docs/loops/asks-first.avif">
+    <img src="docs/loops/asks-first.png" alt="buddy asks before it opens a web page: Allow once, Always allow or Reject" width="100%">
+  </picture></p>
 - **Free tiers are limited.** Heavy use hits limits; paid use is between you and your provider. Use a free/prepaid key or set a spend limit on your provider account. `buddy --status` shows in plain English what is left where the provider reports it, and `buddy --models` switches to another free provider without editing any files.
 - **Saved notes are local too.** `buddy --remember "my project deadline is Friday"` keeps a short note that buddy sees in chats on both your PC and phone. Notes live in your buddy folder; remove them with `buddy --forget`.
 - **Uninstall** turns Phone buddy off first, then asks whether to keep your chats/settings or erase everything.
@@ -117,6 +130,12 @@ buddy's maker receives referral credit or benefits.
 
 **Or open `buddy hub` (also the `buddy hub` desktop icon on Windows).** It is a full-screen ASCII dashboard in its own terminal window with arrow-key navigation: see your provider, model, phone status and notes at a glance, then open buddy, sign in with OpenRouter, pair a phone, switch model/style, manage scheduled check-ins, edit settings (←→ changes, S saves and closes the window automatically), check privacy or run the doctor. On narrow terminals it switches to a clean single-column layout. Great for setup and wiring without memorising commands.
 
+<p><picture>
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/hub-phone.avif">
+  <source type="image/avif" srcset="docs/loops/hub.avif">
+  <img src="docs/loops/hub.png" alt="buddy hub worked with the arrow keys: phone, settings, save" width="100%">
+</picture></p>
+
 **3. How much freedom buddy gets.**
 - **Chat and search only**: buddy talks and searches the web (searching and opening a web page ask for your OK first), and can't touch your PC. Local/private network links are blocked.
 - **Ask first** (the default): buddy works in its own folder and asks you before searching the web, opening a web page, running
@@ -137,6 +156,12 @@ You can change any of these later with `buddy --setup` (provider, key, freedom, 
 and phone at login) or `buddy --privacy` (see what is stored and where).
 
 ## Phone buddy
+
+<p><picture>
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/same-chat-phone.avif">
+  <source type="image/avif" srcset="docs/loops/same-chat.avif">
+  <img src="docs/loops/same-chat.png" alt="Scan the code on your PC and the same chat carries on from your phone" width="100%">
+</picture></p>
 
 Phone buddy is the main way in. Setup turns it on automatically and shows a QR code and link. Scan this in the OpenCode
 app — same chats will appear there — no second setup or key needed. The phone app and the desktop buddy connect to the
