@@ -371,9 +371,17 @@ function Check-Menu {
     Assert ($trigger.type -ceq 'at' -and $trigger.at -ceq 'in 30 minutes') 'once schedule trigger'
     $rules = @(ConvertTo-BuddySitePermissions 'example.com, https://news.example.org/path')
     Assert ($rules[0].action -ceq '*' -and $rules[0].resource -ceq '*' -and $rules[0].effect -ceq 'deny') 'scheduled permissions deny everything by default'
-    Assert (@($rules | Where-Object { $_.action -ceq 'webfetch' -and $_.resource -ceq 'https://example.com/*' -and $_.effect -ceq 'allow' }).Count -eq 1) 'scheduled permissions allow the listed site'
-    Assert (@($rules | Where-Object { $_.action -ceq 'webfetch' -and $_.resource -ceq 'https://*.example.com/*' -and $_.effect -ceq 'allow' }).Count -eq 1) 'scheduled permissions allow subdomains of the listed site'
-    Assert (@($rules | Where-Object { $_.action -ceq 'webfetch' -and $_.resource -ceq 'https://news.example.org/*' -and $_.effect -ceq 'allow' }).Count -eq 1) 'scheduled permissions strip URL paths'
+    $allowedResources = @($rules | Where-Object { $_.action -ceq 'webfetch' -and $_.effect -ceq 'allow' } | ForEach-Object { $_.resource })
+    foreach ($expected in 'https://example.com', 'https://example.com/', 'https://example.com/*', 'https://www.example.com', 'https://www.example.com/', 'https://www.example.com/*') {
+        Assert ($allowedResources -ccontains $expected) "scheduled permissions allow $expected"
+    }
+    foreach ($expected in 'https://news.example.org', 'https://news.example.org/', 'https://news.example.org/*') {
+        Assert ($allowedResources -ccontains $expected) "scheduled permissions strip URL paths and allow $expected"
+    }
+    Assert (@($allowedResources | Where-Object { $_ -match '\*\.' }).Count -eq 0) 'scheduled permissions do not use wildcard subdomain rules'
+    foreach ($bad in 'https://evil.test/x.example.com/', 'https://example.com.evil.test/', 'https://notexample.com/') {
+        Assert (@($allowedResources | Where-Object { $bad -clike $_ }).Count -eq 0) "scheduled permissions deny $bad"
+    }
     $blockedRules = @(ConvertTo-BuddySitePermissions '')
     Assert ($blockedRules.Count -eq 1 -and $blockedRules[0].effect -ceq 'deny') 'blank sites list denies all tools in the scheduled chat'
     Write-Output 'PASS buddy menu, schedule trigger parsing and scoped scheduled permissions.'
@@ -1071,7 +1079,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.16.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.16.1') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -1079,7 +1087,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.0')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.1')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'

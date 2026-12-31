@@ -82,13 +82,18 @@ function ConvertTo-BuddySitePermissions([string]$Sites) {
             $hostName = $uri.Host.ToLowerInvariant()
             if ($hostName -notmatch '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' -or $hostName -notmatch '\.') { continue }
             if ($hostName -in 'localhost', '127.0.0.1' -or $hostName.EndsWith('.localhost') -or $hostName.EndsWith('.local') -or $hostName.EndsWith('.internal')) { continue }
+            if ($hostName.StartsWith('www.')) { $hostName = $hostName.Substring(4) }
             if (-not $hosts.Contains($hostName)) { $hosts.Add($hostName) }
         }
     }
     foreach ($hostName in $hosts) {
-        foreach ($scheme in 'https', 'http') {
-            $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$hostName/*"; effect = 'allow' })
-            $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://*.$hostName/*"; effect = 'allow' })
+        $names = @($hostName, "www.$hostName")
+        foreach ($name in $names) {
+            foreach ($scheme in 'https', 'http') {
+                $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name"; effect = 'allow' })
+                $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name/"; effect = 'allow' })
+                $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name/*"; effect = 'allow' })
+            }
         }
     }
     return @($rules)
