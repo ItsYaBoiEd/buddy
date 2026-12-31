@@ -34,7 +34,6 @@ $installedSearchKey = Join-Path $configDir 'keenable-key.txt'
 $protectedSearchKey = Join-Path $configDir 'keenable-key.dpapi'
 $usesDpapi = -not $serverSetup
 $profileDir = Join-Path $PSScriptRoot 'profile'
-$levels = @('chat', 'ask', 'full')
 $utf8 = New-Object Text.UTF8Encoding($false)
 $invalidSearchKey = "That doesn't look like a Keenable key (they start with keen_). Try again or press Enter to skip."
 . (Join-Path $PSScriptRoot 'secrets.ps1')
@@ -309,19 +308,8 @@ try {
     $retention = if ($saved -and $saved.PSObject.Properties['retention'] -and $saved.retention) { [string]$saved.retention } else { 'keep' }
     $phoneAutostart = [bool]($saved -and $saved.PSObject.Properties['phoneAutostart'] -and $saved.phoneAutostart)
     if (-not $NonInteractive -and -not $SwitchOnly) {
-        $availableLevels = if ($beginnerMode) { @('chat', 'ask') } else { $levels }
-        if ($beginnerMode) {
-            Write-Host '1  Chat and search'
-            Write-Host '   buddy talks with you and looks things up on the web. It cannot open, change or run anything on this computer.'
-            Write-Host '2  Ask first (the default)'
-            Write-Host '   buddy can also work with files in its own folder and asks before anything outside it.'
-            Write-Host '(Other freedom levels are hidden in Beginner mode; change this later in buddy --settings.)'
-        } else {
-            Write-Host ((Get-LevelText (Join-Path $profileDir 'levels.txt')).TrimEnd([char[]]"`r`n"))
-        }
-        $default = [array]::IndexOf($availableLevels, [string]$saved.level) + 1
-        if (-not $default -or $default -gt $availableLevels.Count) { $default = 2 }
-        $Level = $availableLevels[(Read-Choice 'Freedom level' $availableLevels.Count $default) - 1]
+        $savedLevel = if ($saved -and $saved.PSObject.Properties['level']) { [string]$saved.level } else { '' }
+        $Level = Read-BuddyFreedomLevel -BeginnerMode $beginnerMode -SavedLevel $savedLevel -ProfileDir $profileDir
         Write-Host 'Chat history is saved on this computer so you can come back to it. How long should buddy keep it?'
         Write-Host '1 keep chats until I clear them (default)'
         Write-Host '2 clear chats older than 7 days automatically'
@@ -421,15 +409,17 @@ try {
         if ([int]::TryParse([string]$previous.handoffAfter, [ref]$parsedHandoff)) { $handoffAfter = $parsedHandoff }
     }
     $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; personality = $personalityId; unhinged = $unhinged; handoffAfter = $handoffAfter}
-    $null = [IO.Directory]::CreateDirectory($configDir)
+    New-BuddyPrivateDirectory $root
+    New-BuddyPrivateDirectory (Join-Path $root 'home')
+    New-BuddyPrivateDirectory $configDir
     if ($serverSetup) {
         $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
     } else {
         $levelBytes = [IO.File]::ReadAllBytes("$levelFile.md")
     }
-    Save-File (Join-Path $configDir 'level.md') $levelBytes
-    Save-File (Join-Path $configDir 'persona.md') ($utf8.GetBytes((Get-BuddyPersonaText $PSScriptRoot $useCase)))
-    Save-File (Join-Path $configDir 'personality.md') ($utf8.GetBytes((Get-BuddyPersonalityText $PSScriptRoot $personalityId $unhinged)))
+    Save-File (Join-Path $configDir 'level.md') $levelBytes -Private
+    Save-File (Join-Path $configDir 'persona.md') ($utf8.GetBytes((Get-BuddyPersonaText $PSScriptRoot $useCase))) -Private
+    Save-File (Join-Path $configDir 'personality.md') ($utf8.GetBytes((Get-BuddyPersonalityText $PSScriptRoot $personalityId $unhinged))) -Private
     $agents = Join-Path $configDir 'AGENTS.md'
     if (-not [IO.File]::Exists($agents)) {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))
@@ -443,7 +433,7 @@ try {
     } else {
         if (-not $skipped -or $apiKey) { Save-File $installedKey ($utf8.GetBytes($apiKey)) -Private }
     }
-    Save-File $settingsFile ($utf8.GetBytes((ConvertTo-Json $settings)))
+    Save-File $settingsFile ($utf8.GetBytes((ConvertTo-Json $settings))) -Private
     if ($usesDpapi) {
         if ($searchKey -ceq 'clear') {
             Remove-BuddyCredential $configDir 'keenable'
@@ -460,7 +450,7 @@ try {
         Save-File $installedSearchKey ($utf8.GetBytes($searchKey)) -Private
     }
     $orderedStyleNames = @(Install-BuddyCommandFiles -ConfigDir $configDir -AppDir $PSScriptRoot)
-    Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10)))
+    Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10))) -Private
     Set-BuddyPhoneAutostart $root $phoneAutostart
     if (-not $SwitchOnly) { Invoke-PhoneSetup }
     if (-not $NonInteractive) {

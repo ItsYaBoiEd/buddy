@@ -116,6 +116,30 @@ function Read-BuddyUnhingedChoice {
     return [int](Read-Choice 'Unhinged' 5 $default)
 }
 
+function Read-BuddyFreedomLevel {
+    param([bool]$BeginnerMode, [string]$SavedLevel = '', [string]$ProfileDir = '')
+    $saved = ([string]$SavedLevel).ToLowerInvariant()
+    $keepFull = $BeginnerMode -and $saved -eq 'full'
+    $availableLevels = if ($BeginnerMode -and $keepFull) { @('chat', 'ask', 'full') } elseif ($BeginnerMode) { @('chat', 'ask') } else { @('chat', 'ask', 'full') }
+    if ($BeginnerMode) {
+        Write-Host '1  Chat and search'
+        Write-Host '   buddy talks with you and looks things up on the web. It cannot open, change or run anything on this computer.'
+        Write-Host '2  Ask first (the default)'
+        Write-Host '   buddy can also work with files in its own folder and asks before anything outside it.'
+        if ($keepFull) {
+            Write-Host '3  Keep Full freedom (current)'
+            Write-Host '   buddy can open, change and run anything on this computer. Pick this only if you trust what buddy does.'
+        } else {
+            Write-Host '(Other freedom levels are hidden in Beginner mode; change this later in buddy --setup in Advanced mode.)'
+        }
+    } else {
+        Write-Host ((Get-LevelText (Join-Path $ProfileDir 'levels.txt')).TrimEnd([char[]]"`r`n"))
+    }
+    $default = [array]::IndexOf($availableLevels, $saved) + 1
+    if (-not $default -or $default -gt $availableLevels.Count) { $default = 2 }
+    return $availableLevels[(Read-Choice 'Freedom level' $availableLevels.Count $default) - 1]
+}
+
 function Read-Key([string]$Current) {
     if (-not $script:BuddyKeyHelpShown) {
         $script:BuddyKeyHelpShown = $true

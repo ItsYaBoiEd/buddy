@@ -73,7 +73,8 @@ function Get-BuddyOpenRouterCallbackCode([Net.Sockets.TcpListener]$Listener, [in
                         }
                     }
                 }
-                $ok = ($code -and $state -eq $ExpectedState)
+                $callbackPath = $path -match '^/callback(?:\?|$)'
+                $ok = ($code -and $state -ceq $ExpectedState -and $callbackPath)
                 $body = if ($ok) {
                     '<!doctype html><meta charset="utf-8"><title>buddy</title><body style="font-family:system-ui,sans-serif;text-align:center;padding:48px"><h2>You are signed in to buddy</h2><p>You can close this tab and return to buddy.</p></body>'
                 } else {
@@ -86,7 +87,7 @@ function Get-BuddyOpenRouterCallbackCode([Net.Sockets.TcpListener]$Listener, [in
                 $stream.Write($bytes, 0, $bytes.Length)
                 $stream.Flush()
                 if ($ok) { return $code }
-                if ($authError) { throw "OpenRouter sign-in was not approved: $authError" }
+                if ($authError -and $state -ceq $ExpectedState -and $callbackPath) { throw "OpenRouter sign-in was not approved: $authError" }
             } finally {
                 $client.Dispose()
             }

@@ -85,8 +85,10 @@ if ($serverSetup) {
     $env:TEMP = [IO.Path]::Combine($homeDir, 'tmp')
     $env:TMP = $env:TEMP
 }
+New-BuddyPrivateDirectory $root
+New-BuddyPrivateDirectory $homeDir
 foreach ($dir in $configDir, $env:XDG_DATA_HOME, $env:XDG_CACHE_HOME, $env:XDG_STATE_HOME, $env:TMPDIR, $env:TEMP, $workDir) {
-    if ($dir -and -not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    if ($dir) { New-BuddyPrivateDirectory $dir }
 }
 Import-BuddySecretsEnv $configDir
 Set-Location -LiteralPath $workDir
@@ -132,7 +134,7 @@ if ($redirected) {
     try {
         if ($serverSetup) {
             $shQuote = { param($s) "'" + $s.Replace("'", "'\''") + "'" }
-            $line = 'exec ' + (& $shQuote $exe) + ' pair --remote --yes > ' + (& $shQuote $pairOut) + ' 2> ' + (& $shQuote $pairErr)
+            $line = 'umask 077; exec ' + (& $shQuote $exe) + ' pair --remote --yes > ' + (& $shQuote $pairOut) + ' 2> ' + (& $shQuote $pairErr)
             & /bin/sh -c $line
             $code = $LASTEXITCODE
         } else {
@@ -156,6 +158,7 @@ if ($redirected) {
     try {
         foreach ($file in $pairOut, $pairErr) {
             if ([IO.File]::Exists($file)) {
+                Set-BuddyPrivateFile $file
                 $bytes = [IO.File]::ReadAllBytes($file)
                 if ($bytes.Length) {
                     $text = $utf8NoBom.GetString($bytes).TrimEnd("`r", "`n")
@@ -184,8 +187,9 @@ if ($code -ne 0) {
     }
     exit 1
 }
-if (-not [IO.Directory]::Exists($homeDir)) { $null = [IO.Directory]::CreateDirectory($homeDir) }
+New-BuddyPrivateDirectory $homeDir
 [IO.File]::WriteAllText($markerFile, '{"on":true}')
+Set-BuddyPrivateFile $markerFile
 Write-Host 'Phone buddy is on. Your phone uses the same buddy and key as your PC; each link works once and expires in 5 minutes.'
 if ($serverSetup) {
     Write-Host 'Keep this server on and online while you use buddy from your phone.'

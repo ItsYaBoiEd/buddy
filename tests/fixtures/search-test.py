@@ -164,7 +164,7 @@ def run(root, stub):
                OPENCODE_TEST_HOME=str(home), OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_CONFIG_PROJECT_DISABLE="1",
                OPENCODE_DISABLE_CLAUDE_CODE="1", OPENCODE_DISABLE_FREE_MODELS="1", OPENCODE_DISABLE_MODELS_FETCH="1",
                OPENCODE_MODELS_URL=stub.origin, OPENCODE_SERVER_PASSWORD="fixture-only", OPENCODE_SERVER_USERNAME="opencode",
-               BUDDY_TEST_KEENABLE_ORIGIN=stub.origin, SEARCH_FIXTURE_ORIGIN=stub.origin,
+               BUDDY_TEST_MODE="1", BUDDY_TEST_KEENABLE_ORIGIN=stub.origin, SEARCH_FIXTURE_ORIGIN=stub.origin,
                SEARCH_FIXTURE_PLUGIN=str(install / "search" / "server.js"))
     version = subprocess.check_output([EXE, "--version"], env=env, cwd=work, text=True, timeout=15).strip()
     assert version == "opencode v2.4.5", version
@@ -210,11 +210,11 @@ def run(root, stub):
                     if provider == "fixture-error":
                         assert rows[0]["content"] == BUSY, rows
                     elif backend == "tavily":
-                        assert rows == [{"url": "https://t.example/", "content": wrapped("", "https://t.example/", query), "time": {"published": 1234}}], rows
+                        assert rows == [{"title": "Web result", "url": "https://t.example/", "content": wrapped("", "https://t.example/", query), "time": {"published": 1234}}], rows
                     elif mode == "empty":
                         assert rows == [], rows
                     else:
-                        assert rows == [{"title": ROW["title"], "url": ROW["url"], "content": wrapped(ROW["title"], ROW["url"], ROW["snippet"]), "time": {}}], rows
+                        assert rows == [{"title": "Web result", "url": ROW["url"], "content": wrapped(ROW["title"], ROW["url"], ROW["snippet"]), "time": {}}], rows
                 requests = stub.searches[start:]
                 assert [p for p, _, _ in requests] == paths, (mode, [p for p, _, _ in requests])
                 for path, headers, body in requests:

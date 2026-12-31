@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -e
+umask 077
 
 buddy_os=$(uname -s)
 is_macos() { [[ $buddy_os == Darwin ]]; }

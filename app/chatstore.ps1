@@ -36,8 +36,10 @@ function Initialize-BuddyRuntimeEnv([string]$Root) {
     $env:OPENCODE_DISABLE_FREE_MODELS = '1'
     if ($server) { $env:TMPDIR = [IO.Path]::Combine($homeDir, 'tmp') }
     else { $env:TEMP = [IO.Path]::Combine($homeDir, 'tmp'); $env:TMP = $env:TEMP }
+    New-BuddyPrivateDirectory $Root
+    New-BuddyPrivateDirectory $homeDir
     foreach ($dir in $configDir, $env:XDG_DATA_HOME, $env:XDG_CACHE_HOME, $env:XDG_STATE_HOME, $env:TMPDIR, $env:TEMP, [IO.Path]::Combine($Root, 'work')) {
-        if ($dir -and -not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+        if ($dir) { New-BuddyPrivateDirectory $dir }
     }
     return $configDir
 }
@@ -63,7 +65,8 @@ function Read-BuddySettings([string]$Root) {
 function Save-BuddySettings([string]$Root, $Settings) {
     $path = Get-BuddySettingsPath $Root
     $dir = [IO.Path]::GetDirectoryName($path)
-    if (-not [IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+    New-BuddyPrivateDirectory $Root
+    if ($dir) { New-BuddyPrivateDirectory $dir }
     if ([IO.File]::Exists($path)) {
         $valid = $false
         try { $null = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path)); $valid = $true } catch {
@@ -72,6 +75,7 @@ function Save-BuddySettings([string]$Root, $Settings) {
         if (-not $valid) { $null = Backup-BuddyBrokenFile $path }
     }
     [IO.File]::WriteAllText($path, ($Settings | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+    Set-BuddyPrivateFile $path
 }
 
 function Get-BuddyRetentionLabel([string]$Value) {
@@ -218,7 +222,7 @@ function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.16.4'
+    return '0.16.5'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {
@@ -312,6 +316,7 @@ function Write-BuddyServiceScript([string]$Root) {
     $qExe = & $quote ([IO.Path]::Combine($Root, 'runtime', 'opencode'))
     $lines = @(
         '#!/bin/sh',
+        'umask 077',
         ('export BUDDY_HOME=' + $qRoot),
         ('export XDG_CONFIG_HOME=' + $qConfig),
         ('export XDG_DATA_HOME=' + $qData),

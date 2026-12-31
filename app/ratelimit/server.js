@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { logBuddy } from "../logging.js"
 import { personalityMessage } from "../personality.js"
@@ -26,6 +26,7 @@ function usageFile() {
 function recordUsage(patch) {
   const file = usageFile()
   if (!file) return
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`
   try {
     let previous = {}
     try { previous = JSON.parse(readFileSync(file, "utf8")) } catch (error) {
@@ -34,8 +35,12 @@ function recordUsage(patch) {
     const next = { ...previous, ...patch, updated: Date.now() }
     for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key]
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(next), "utf8")
+    writeFileSync(temp, JSON.stringify(next), "utf8")
+    renameSync(temp, file)
   } catch (error) {
+    try { rmSync(temp, { force: true }) } catch (cleanupError) {
+      logBuddy("DEBUG", `buddy-ratelimit cleaning up ${temp}`, cleanupError)
+    }
     logBuddy("WARN", `buddy-ratelimit writing ${file}`, error)
   }
 }

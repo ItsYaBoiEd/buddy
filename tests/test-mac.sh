@@ -81,8 +81,9 @@ test -x "$root/app/buddy.sh" || { echo 'installed buddy.sh is not executable' >&
 test -x "$root/runtime/opencode" || { echo 'installed opencode is not executable' >&2; exit 1; }
 test -x "$root/pwsh/pwsh" || { echo 'installed pwsh is not executable' >&2; exit 1; }
 test ! -e "$root/.install.lock" || { echo 'installer left its lock behind' >&2; exit 1; }
+test "$(stat -f '%Lp' "$root")" = 700 || { echo "installer left the buddy root readable by other users ($(stat -f '%Lp' "$root"))" >&2; exit 1; }
 test ! -e "$home/.bashrc" || { echo 'macOS autostart should be off and should not touch .bashrc' >&2; exit 1; }
-echo 'PASS macOS installer under /bin/bash with bare PATH and spaces in HOME'
+echo 'PASS macOS installer under /bin/bash with bare PATH and spaces in HOME, private root mode'
 
 help_out=$(/usr/bin/env -i HOME="$home" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$work" \
     /bin/bash "$link" --help)

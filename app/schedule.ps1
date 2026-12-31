@@ -15,7 +15,7 @@ function Invoke-BuddyOpenCodeApi([string]$Root, [string]$Method, [string]$Path, 
         if ($null -ne $jsonBody) { $parts += @('-d', $jsonBody) }
         $argLine = @($parts | ForEach-Object { Format-BuddyApiArgument ([string]$_) }) -join ' '
         $tempDir = [IO.Path]::Combine($Root, 'home', 'tmp')
-        if (-not [IO.Directory]::Exists($tempDir)) { $null = [IO.Directory]::CreateDirectory($tempDir) }
+        New-BuddyPrivateDirectory $tempDir
         $id = [guid]::NewGuid().ToString('N')
         $outFile = [IO.Path]::Combine($tempDir, "api-$id.out")
         $errFile = [IO.Path]::Combine($tempDir, "api-$id.err")
@@ -58,7 +58,7 @@ function Start-BuddyAutomationService([string]$Root) {
     if (-not [IO.File]::Exists($exe)) { throw 'buddy runtime is missing.' }
     # Redirect to a file so a detached service never keeps a caller's output pipe open.
     $logDir = [IO.Path]::Combine($Root, 'home', 'logs')
-    if (-not [IO.Directory]::Exists($logDir)) { $null = [IO.Directory]::CreateDirectory($logDir) }
+    New-BuddyPrivateDirectory $logDir
     $logFile = [IO.Path]::Combine($logDir, 'schedule-service.log')
     if ($env:OS -eq 'Windows_NT') {
         # A hidden process gets its own console, so the detached service never holds the caller's output pipe.
@@ -106,34 +106,108 @@ function ConvertTo-BuddyScheduleTrigger([int]$Choice, [string]$Detail = '') {
     }
 }
 
+function Test-BuddyPrivateIPv4Bytes([byte[]]$Bytes) {
+    $a = [int]$Bytes[0]; $b = [int]$Bytes[1]; $c = [int]$Bytes[2]
+    if ($a -eq 0 -or $a -eq 10 -or $a -eq 127) { return $true }
+    if ($a -eq 100 -and $b -ge 64 -and $b -le 127) { return $true }
+    if ($a -eq 169 -and $b -eq 254) { return $true }
+    if ($a -eq 172 -and $b -ge 16 -and $b -le 31) { return $true }
+    if ($a -eq 192 -and $b -eq 0 -and ($c -eq 0 -or $c -eq 2)) { return $true }
+    if ($a -eq 192 -and $b -eq 168) { return $true }
+    if ($a -eq 198 -and ($b -eq 18 -or $b -eq 19)) { return $true }
+    if ($a -eq 198 -and $b -eq 51 -and $c -eq 100) { return $true }
+    if ($a -eq 203 -and $b -eq 0 -and $c -eq 113) { return $true }
+    if ($a -ge 224) { return $true }
+    return $false
+}
+
+function Test-BuddyPrivateAddress([Net.IPAddress]$Address) {
+    $bytes = $Address.GetAddressBytes()
+    if ($Address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork) {
+        return Test-BuddyPrivateIPv4Bytes $bytes
+    }
+    if ($Address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetworkV6) { return $true }
+    if ($Address.IsIPv6Loopback -or $Address.IsIPv6SiteLocal -or $Address.IsIPv6LinkLocal -or $Address.IsIPv6Multicast) { return $true }
+    $h = @()
+    for ($i = 0; $i -lt 16; $i += 2) { $h += ([int]$bytes[$i] * 256 + [int]$bytes[$i + 1]) }
+    if (@($h | Where-Object { $_ -ne 0 }).Count -eq 0) { return $true }
+    if ($h[0] -eq 0 -and $h[1] -eq 0 -and $h[2] -eq 0 -and $h[3] -eq 0 -and $h[4] -eq 0 -and $h[5] -eq 0 -and $h[6] -eq 0 -and $h[7] -eq 1) { return $true }
+    if (($h[0] -band 0xfe00) -eq 0xfc00) { return $true }
+    if (($h[0] -band 0xffc0) -eq 0xfec0) { return $true }
+    if ($h[0] -eq 0 -and $h[1] -eq 0 -and $h[2] -eq 0 -and $h[3] -eq 0) {
+        $embedded = $null
+        if ($h[5] -eq 0xffff -and $h[4] -eq 0) { $embedded = @($h[6], $h[7]) }
+        elseif ($h[4] -eq 0xffff -and $h[5] -eq 0) { $embedded = @($h[6], $h[7]) }
+        elseif ($h[4] -eq 0 -and $h[5] -eq 0 -and ($h[6] -ne 0 -or $h[7] -gt 1)) { $embedded = @($h[6], $h[7]) }
+        if ($embedded) {
+            $v4 = [byte[]]@((($embedded[0] -shr 8) -band 255), ($embedded[0] -band 255), (($embedded[1] -shr 8) -band 255), ($embedded[1] -band 255))
+            return Test-BuddyPrivateIPv4Bytes $v4
+        }
+    }
+    return $false
+}
+
+function Test-BuddyPrivateHostname([string]$HostName) {
+    $name = ([string]$HostName).TrimEnd('.').ToLowerInvariant()
+    if ($name -in 'localhost', 'localdomain') { return $true }
+    foreach ($suffix in '.localhost', '.local', '.internal', '.lan', '.home', '.localdomain') {
+        if ($name.EndsWith($suffix)) { return $true }
+    }
+    return $false
+}
+
 function ConvertTo-BuddySitePermissions([string]$Sites) {
     $rules = [Collections.Generic.List[object]]::new()
     $rules.Add(@{ action = '*'; resource = '*'; effect = 'deny' })
-    $hosts = [Collections.Generic.List[string]]::new()
+    $hosts = [Collections.Generic.List[object]]::new()
+    $seen = [Collections.Generic.List[string]]::new()
     if ($Sites) {
         foreach ($part in ($Sites -split '[,;\s]+')) {
             $raw = $part.Trim()
             if (-not $raw) { continue }
             if ($raw.StartsWith('*.')) { $raw = $raw.Substring(2) }
-            if ($raw -notmatch '://') { $raw = 'https://' + $raw }
+            $hadScheme = $raw -match '://'
+            if (-not $hadScheme) { $raw = 'https://' + $raw }
             $uri = $null
             if (-not [Uri]::TryCreate($raw, [UriKind]::Absolute, [ref]$uri)) { continue }
-            if ($uri.Scheme -notin 'http', 'https') { continue }
-            $hostName = $uri.Host.ToLowerInvariant()
-            if ($hostName -notmatch '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' -or $hostName -notmatch '\.') { continue }
-            if ($hostName -in 'localhost', '127.0.0.1' -or $hostName.EndsWith('.localhost') -or $hostName.EndsWith('.local') -or $hostName.EndsWith('.internal')) { continue }
-            if ($hostName.StartsWith('www.')) { $hostName = $hostName.Substring(4) }
-            if (-not $hosts.Contains($hostName)) { $hosts.Add($hostName) }
+            $schemeName = $uri.Scheme.ToLowerInvariant()
+            if ($schemeName -notin 'http', 'https') { continue }
+            $schemes = @($schemeName)
+            if (-not $hadScheme) { $schemes = @('https', 'http') }
+            $hostName = $uri.Host.TrimEnd('.').ToLowerInvariant()
+            $names = @()
+            if ($uri.HostNameType -eq [UriHostNameType]::IPv4 -or $uri.HostNameType -eq [UriHostNameType]::IPv6) {
+                $address = $null
+                if (-not [Net.IPAddress]::TryParse($uri.DnsSafeHost, [ref]$address)) { continue }
+                if (Test-BuddyPrivateAddress $address) { continue }
+                if ($address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetworkV6) {
+                    $hostName = '[' + $address.ToString().ToLowerInvariant() + ']'
+                } else {
+                    $hostName = $address.ToString()
+                }
+                $names = @($hostName)
+            } else {
+                if (Test-BuddyPrivateHostname $hostName) { continue }
+                if ($hostName.StartsWith('www.')) { $hostName = $hostName.Substring(4) }
+                if ($hostName -notmatch '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' -or $hostName -notmatch '\.') { continue }
+                $names = @($hostName, "www.$hostName")
+            }
+            $portPart = if ($uri.IsDefaultPort) { '' } else { ':' + $uri.Port }
+            foreach ($name in $names) {
+                $key = "$name|$portPart|$($schemes -join ',')"
+                if (-not $seen.Contains($key)) {
+                    $seen.Add($key)
+                    $hosts.Add(@{ Name = $name; Port = $portPart; Schemes = $schemes })
+                }
+            }
         }
     }
-    foreach ($hostName in $hosts) {
-        $names = @($hostName, "www.$hostName")
-        foreach ($name in $names) {
-            foreach ($scheme in 'https', 'http') {
-                $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name"; effect = 'allow' })
-                $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name/"; effect = 'allow' })
-                $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name/*"; effect = 'allow' })
-            }
+    foreach ($entry in $hosts) {
+        $name = $entry.Name + $entry.Port
+        foreach ($scheme in $entry.Schemes) {
+            $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name"; effect = 'allow' })
+            $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name/"; effect = 'allow' })
+            $rules.Add(@{ action = 'webfetch'; resource = "${scheme}://$name/*"; effect = 'allow' })
         }
     }
     return @($rules)

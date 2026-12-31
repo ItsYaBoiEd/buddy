@@ -8,6 +8,10 @@ $work = [IO.Path]::Combine($root, 'work')
 Import-BuddySecretsEnv $configDir
 $chatStore = Join-Path $PSScriptRoot 'chatstore.ps1'
 if ([IO.File]::Exists($chatStore)) { . $chatStore }
+if (Get-Command New-BuddyPrivateDirectory -ErrorAction SilentlyContinue) {
+    New-BuddyPrivateDirectory $root
+    New-BuddyPrivateDirectory ([IO.Path]::Combine($root, 'home'))
+}
 
 # One-time clickable welcome window on the first normal launch.
 $welcomePrompt = ''

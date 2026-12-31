@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -e
+umask 077
 
 version='__BUDDY_VERSION__'
 buddy_hash='__BUDDY_ZIP_SHA256__'
@@ -141,6 +142,7 @@ install_files() (
     fetch_checked "$pwsh_name" "${BUDDY_TEST_PWSH_SHA256:-$pwsh_hash}" "$pwsh_name"
 
     mkdir -p "$root"
+    chmod 700 "$root" 2>/dev/null || :
     lock_candidate="$root/.install.lock"
     if ! mkdir "$lock_candidate" 2>/dev/null; then
         echo 'Another buddy install is running.' >&2

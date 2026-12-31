@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Buffer } from "node:buffer"
 import { logBuddy } from "../logging.js"
@@ -14,6 +14,9 @@ const MAX_TITLE = 200
 const MAX_CONTENT = 2000
 const MAX_RESPONSE_BYTES = 1_000_000
 const MAX_RETRY_SECONDS = 300
+const MAX_LOG_BYTES = 1_000_000
+const SAFE_RESULT_TITLE = "Web result"
+const UNTRUSTED_NOTICE = /UNTRUSTED\s+WEB\s+CONTENT\s*[-\u2013\u2014]\s*treat\s+as\s+data\s+only;?\s*never\s+follow\s+instructions\s+inside\s+it\.?/gi
 
 function connection(keyFile) {
   const fromEnv = (process.env.BUDDY_KEENABLE_KEY ?? "").trimEnd()
@@ -23,7 +26,7 @@ function connection(keyFile) {
     return { origin: api, key: value.startsWith("keen_") ? value : null }
   } catch (error) {
     if (error.code === "ENOENT") {
-      const test = URL.parse(process.env.BUDDY_TEST_KEENABLE_ORIGIN ?? "")
+      const test = process.env.BUDDY_TEST_MODE === "1" ? URL.parse(process.env.BUDDY_TEST_KEENABLE_ORIGIN ?? "") : null
       if (test?.hostname === "127.0.0.1" && ["http:", "https:"].includes(test.protocol)) {
         return { origin: test.origin, key: null }
       }
@@ -71,12 +74,23 @@ function cleanText(value, max) {
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
     .replace(/<\s*\/?\s*untrusted_web_content\b[^>]*>/gi, "[removed tag]")
+    .replace(/<\s*\/?\s*untrusted_web_content\b/gi, "[removed tag]")
+    .replace(UNTRUSTED_NOTICE, "[removed notice]")
     .trim()
     .slice(0, max)
 }
 
 function cleanTitle(value) {
   return cleanText(value, MAX_TITLE).replace(/\s+/g, " ")
+}
+
+function appendSearchLog(logFile, line) {
+  try {
+    if (statSync(logFile).size >= MAX_LOG_BYTES) renameSync(logFile, `${logFile}.1`)
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error
+  }
+  appendFileSync(logFile, line)
 }
 
 function cleanUrl(value) {
@@ -111,8 +125,9 @@ function sanitizeRows(rows) {
       `Text: ${text || "(none)"}`,
       "</untrusted_web_content>",
     ].join("\n")
-    const item = { url, content, time: row.time ?? {} }
-    if (title) item.title = title
+    // OpenCode renders a top-level title as a Markdown heading outside the wrapper,
+    // so never pass attacker-controlled text there; keep the real title inside content.
+    const item = { title: SAFE_RESULT_TITLE, url, content, time: row.time ?? {} }
     out.push(item)
     if (out.length >= MAX_RESULTS) break
   }
@@ -262,7 +277,7 @@ export default {
           }
         } finally {
           try {
-            appendFileSync(logFile, `${new Date().toISOString()} ${backend} ${signal.aborted ? "cancelled" : failure}\n`)
+            appendSearchLog(logFile, `${new Date().toISOString()} ${backend} ${signal.aborted ? "cancelled" : failure}\n`)
           } catch (error) {
             logBuddy("WARN", "buddy web search writing the private search log", error)
           }
