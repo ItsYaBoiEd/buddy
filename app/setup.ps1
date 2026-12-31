@@ -74,8 +74,7 @@ try {
         $Provider = $preset.name
         $BaseUrl = $preset.baseURL
         $Model = $preset.model
-        Write-Host $preset.keyPage
-        Write-Host $preset.note
+        Show-BuddyPresetKeyPage $preset
         $Level = if ($saved.PSObject.Properties['level'] -and $saved.level) { [string]$saved.level } else { 'ask' }
         $next = 'keyAndModel'
     } elseif ($NonInteractive) {
@@ -218,12 +217,12 @@ try {
             if (-not $beginnerMode -and $choice -eq $other) {
                 $Provider = 'Other'
                 $BaseUrl = Read-Value 'Base URL' $BaseUrl
+                Set-BuddyKeyPage ''
             } else {
                 $preset = $visible[$choice - 1]
                 $Provider = $preset.name
                 $BaseUrl = $preset.baseURL
-                Write-Host $preset.keyPage
-                Write-Host $preset.note
+                Show-BuddyPresetKeyPage $preset
             }
             if (([string]$previousUrl).TrimEnd('/') -cne $BaseUrl.TrimEnd('/')) {
                 $apiKey = ''
@@ -294,6 +293,7 @@ try {
         Write-Host "That didn't work: $reason"
         if ($NonInteractive) { exit 1 }
         Write-Host 'Key check failed: check the key and service, then try again.'
+        Write-Host 'Tip: copy the whole key from the provider key page (not the page address or your password); extra spaces or quotes around a pasted key are trimmed for you.'
         Write-Host '1 try a different key, 2 change the model, 3 change the service, 4 quit'
         $next = @('key', 'model', 'service', 'quit')[(Read-Choice 'Choice' 4) - 1]
         if ($next -eq 'quit') { exit 1 }

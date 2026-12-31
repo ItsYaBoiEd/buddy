@@ -985,7 +985,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.15.3') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.15.4') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -993,7 +993,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.15.3')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.15.4')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -1365,9 +1365,10 @@ try {
     Assert ($out -ccontains '1 try a different key, 2 change the model, 3 change the service, 4 quit') 'retry menu'
     $received = $requests.ToArray()
     Assert ($received.Count -eq $offset + 3 -and $received[$offset + 1].Body.model -ceq 'changed-model' -and $received[$offset + 2].Path -ceq '/v1/other/chat/completions') 'failed probe can change model or service'
-    $out = Invoke-Prompts @('1', $rejectedKey, '', '1', $key, '', '', '', '', '1')
+    $pastedKey = '  "Bearer ' + $key + '"  '
+    $out = Invoke-Prompts @('1', $rejectedKey, '', '1', $pastedKey, '', '', '', '', '1')
     Assert-Exit $LASTEXITCODE 0 $out 'retry key and accept defaults'
-    Assert (($out -join "`n").Contains('Key accepted: the provider replied.') -and ($out -join "`n").Contains('Key check failed: check the key and service, then try again.')) 'interactive setup reports key check success and failure'
+    Assert (($out -join "`n").Contains('Key accepted: the provider replied.') -and ($out -join "`n").Contains('Key check failed: check the key and service, then try again.') -and ($out -join "`n").Contains('extra spaces or quotes around a pasted key are trimmed')) 'interactive setup reports key check success/failure and trims a pasted key with quotes/Bearer prefix'
     Assert (($out -join "`n").Contains('What now: type anything to start, or ask "what can I do?" for ideas.') -and ($out -join "`n").Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and ($out -join "`n").Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and ($out -join "`n").Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF')) 'interactive setup prints what-now guidance'
     $text = $out -join "`n"
     $expected = @('1 Local preset', '2 Other (any OpenAI-compatible service)', 'PROMPT Service', 'Local preset key page', 'Local preset setup note', 'PROMPT API key', 'HIDDEN INPUT', 'PROMPT Model name [fixture-chat]', '401 The supplied key is invalid.', 'PROMPT API key', 'HIDDEN INPUT', ([IO.File]::ReadAllText((Join-Path $fixtures 'profile\levels.txt')).Replace("`r`n", "`n").TrimEnd()), 'PROMPT Freedom level [2]', 'All set.')

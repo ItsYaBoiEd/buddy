@@ -22,14 +22,58 @@ function Read-Value([string]$Prompt, [string]$Default, [switch]$AllowEmpty) {
     }
 }
 
+function ConvertTo-CleanKey([string]$Value) {
+    $key = ([string]$Value).Trim()
+    if ($key.Length -ge 2 -and (($key.StartsWith('"') -and $key.EndsWith('"')) -or ($key.StartsWith("'") -and $key.EndsWith("'")))) {
+        $key = $key.Substring(1, $key.Length - 2).Trim()
+    }
+    if ($key -match '^(?i)bearer\s+(.+)$') { $key = $Matches[1].Trim() }
+    return $key
+}
+
+function Show-BuddyKeyHelp([string]$KeyPage) {
+    if ($env:BUDDY_TEST_NO_WAIT -eq '1' -or -not (Test-BuddyInteractive)) { return }
+    if ($KeyPage -and $KeyPage -match '^https?://') {
+        Write-Host ''
+        Write-Host "How to get a key: open $KeyPage in your browser, sign in or create an account, create an API key, then copy the whole key (not the page address)."
+        if ($env:BUDDY_NO_OPEN_BROWSER -ne '1' -and $env:OS -eq 'Windows_NT') {
+            try {
+                Start-Process $KeyPage | Out-Null
+                Write-Host 'buddy opened that page in your browser. If it did not open, copy the link above into your browser.'
+            } catch {
+                Write-BuddyCatch -Context "opening the provider key page $KeyPage" -ErrorRecord $_
+                Write-Host 'If your browser did not open, copy the link above into your browser.'
+            }
+        }
+        Write-Host ''
+    }
+    Write-Host 'Paste the key at the prompt (Ctrl+V, or right-click and Paste), then press Enter. It stays hidden while you type.'
+}
+
+function Set-BuddyKeyPage([string]$KeyPage) {
+    $script:BuddyKeyPage = [string]$KeyPage
+    $script:BuddyKeyHelpShown = $false
+}
+
+function Show-BuddyPresetKeyPage($Preset) {
+    Set-BuddyKeyPage ([string]$Preset.keyPage)
+    Write-Host "Key page: $($Preset.keyPage)"
+    Write-Host $Preset.note
+}
+
 function Read-Key([string]$Current) {
+    if (-not $script:BuddyKeyHelpShown) {
+        $script:BuddyKeyHelpShown = $true
+        Show-BuddyKeyHelp ([string]$script:BuddyKeyPage)
+    }
     $prompt = 'API key'
     if ($Current) { $prompt += ' [Enter keeps the current key]' }
     while ($true) {
         $hidden = Read-Host $prompt -AsSecureString
         try {
             if ($hidden.Length) {
-                return ([PSCredential]::new('buddy', $hidden)).GetNetworkCredential().Password
+                $value = ConvertTo-CleanKey (([PSCredential]::new('buddy', $hidden)).GetNetworkCredential().Password)
+                if ($value) { return $value }
             }
             if ($Current) { return $Current }
         } finally {
@@ -45,7 +89,7 @@ function Read-KeenableKey {
         $hidden = Read-Host $prompt -AsSecureString
         try {
             if (-not $hidden.Length) { return }
-            $value = ([PSCredential]::new('buddy', $hidden)).GetNetworkCredential().Password
+            $value = ConvertTo-CleanKey (([PSCredential]::new('buddy', $hidden)).GetNetworkCredential().Password)
         } finally {
             $hidden.Dispose()
         }

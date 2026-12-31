@@ -17,12 +17,14 @@ accept this. See [LICENSE](LICENSE) for the full licence text.
 
 ## Install (Windows 11)
 
-1. Press Start, type `powershell`, and open **Windows PowerShell**.
-2. Paste this line and press Enter:
+1. Press Start, type `powershell`, and open **Windows PowerShell**. You should see a prompt starting with `PS C:\`. (If you opened Command Prompt instead, type `powershell` and press Enter first.)
+2. Paste this line with Ctrl+V (or right-click inside the window and choose Paste), then press Enter:
 
    ```
    irm https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.ps1 | iex
    ```
+
+   If you see `'irm' is not recognized`, you are in Command Prompt: type `powershell`, press Enter, then paste the line again.
 
 3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone. Beginner setup also asks what you mostly want help with (writing, learning, research, everyday tasks or coding) and prints 4–5 copy-paste starter prompts for that. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type anything in buddy. `/models` switches models.
 4. Install the **OpenCode** app on your phone, then scan the QR code (or open the link on your phone). Scan this in the OpenCode app — same chats will appear there. It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
@@ -93,9 +95,7 @@ Each row is a preset in setup: pick one, open its link, create a key and paste i
 any service's address, key and model name. The Kado invite link is a referral link: if you sign up through it,
 buddy's maker receives referral credit or benefits.
 
-**2. Your key.** Paste it; it's hidden while you type and stays on your PC. Setup checks it with the provider before
-finishing and says whether the key was accepted or what went wrong. **Just want to look around first?** Pick **Skip for
-now** in the service menu to finish without a key, then add one later with the `--setup` command below.
+**2. Your key.** When you pick a preset, setup shows the provider's key page and opens it in your browser. Sign in or create an account, create an API key, copy the whole key (not the page address), then paste it at the hidden prompt with Ctrl+V or right-click and press Enter. Extra spaces, quotes or a pasted `Bearer` prefix are cleaned up for you. The key stays on your PC, and setup checks it with the provider before finishing and says whether it was accepted or what went wrong. **Just want to look around first?** Pick **Skip for now** in the service menu to finish without a key, then add one later with the `--setup` command below.
 
 **3. How much freedom buddy gets.**
 - **Chat and search only**: buddy talks and searches the web (searching and opening a web page ask for your OK first), and can't touch your PC. Local/private network links are blocked.
