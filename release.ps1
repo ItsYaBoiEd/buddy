@@ -131,6 +131,33 @@ try {
         }
     }
 
+    if (-not $SkipTests -and -not $env:BUDDY_TEST_OPENCODE_SHA256) {
+        # Run against the verified pinned runtime so an opencode update is checked for redirect re-evaluation.
+        $redirectTest = Join-Path $PSScriptRoot 'tests\fixtures\guard-redirect-test.py'
+        if ([IO.File]::Exists($redirectTest)) {
+            $redirectExe = if ($env:BUDDY_TEST_OPENCODE) { $env:BUDDY_TEST_OPENCODE } else { $null }
+            if (-not $redirectExe -and $env:OS -eq 'Windows_NT') {
+                $runtimeZip = Join-Path $output 'opencode-windows-x64-baseline.zip'
+                $redirectDir = Join-Path $build 'redirect-test'
+                [void][IO.Directory]::CreateDirectory($redirectDir)
+                $redirectExe = Join-Path $redirectDir 'opencode.exe'
+                $archive = [IO.Compression.ZipFile]::OpenRead($runtimeZip)
+                try {
+                    $entry = @($archive.Entries | Where-Object { $_.Name -eq 'opencode.exe' })[0]
+                    if (!$entry) { throw 'opencode.exe is missing from the Windows runtime archive.' }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $redirectExe, $true)
+                } finally { $archive.Dispose() }
+            }
+            if ($redirectExe -and [IO.File]::Exists($redirectExe)) {
+                Write-Host 'Release preflight: live redirect guard test...'
+                & python -B $redirectTest $redirectExe
+                if ($LASTEXITCODE -ne 0) { throw 'Release preflight failed: live redirect guard test.' }
+            } else {
+                Write-Host 'Skipping live redirect guard test (no runnable opencode for this platform).'
+            }
+        }
+    }
+
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'install.template.ps1'))
     $installer = $template.Replace('__BUDDY_ZIP_SHA256__', $buddyHash).Replace('__BUDDY_VERSION__', $Version.Replace("'", "''"))
     [IO.File]::WriteAllText((Join-Path $output 'install.ps1'), $installer)

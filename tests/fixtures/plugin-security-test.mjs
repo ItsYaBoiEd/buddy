@@ -302,10 +302,6 @@ async function guardTest() {
     await hook(event)
     assert.equal(event.effect, "deny")
     assert.ok(event.message.includes("blocked"))
-    const redirectEvent = { action: "webfetch", resources: ["http://127.0.0.1/secret"], effect: "allow", message: "", metadata: { redirectedFrom: "https://public.example/bounce" } }
-    await hook(redirectEvent)
-    assert.equal(redirectEvent.effect, "deny")
-    assert.ok(redirectEvent.message.includes("blocked"))
     const searchEvent = { action: "websearch", resources: ["private chat text"], effect: "allow", message: "" }
     await hook(searchEvent)
     assert.equal(searchEvent.effect, "ask")

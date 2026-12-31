@@ -103,6 +103,8 @@ now** in the service menu to finish without a key, then add one later with the `
   anything or changing anything outside it (you pick Allow once, Always allow or Reject). Local/private network links are blocked.
 - **Full freedom**: buddy can do anything you could do on this PC, without asking — including reading your saved keys and changing buddy's own config/instruction files. Only choose this when you trust what you ask buddy to do. Chat and Ask-first ask before searching or opening a web page and block local/private network links; Full freedom does not block them.
 
+Approving a web page also lets buddy follow redirects from that page to another public site without asking again. Redirects to local/private addresses stay blocked in Chat and Ask-first.
+
 **4. Privacy and housekeeping.**
 - **Chat history:** keep chats until I clear them (default), clear chats older than 7 days, clear older than 30 days, or clear every time buddy closes.
 - **Phone buddy at login:** no (default) or yes — restarts the phone service when you sign in to Windows.
@@ -312,7 +314,8 @@ syntax, plugin security tests, Windows static checks (`tools/check-code.ps1`, wh
 blocks and scripts over 500 lines), the full Windows app tests (`tests/test-app.ps1`) and the install tests
 (`tests/test-install.ps1`). The dev repo also runs the public export tests before export. `release.ps1` also runs the
 static checks and app/install test suites automatically before it builds a release (use `-SkipTests` only for an
-emergency). Run the same static check locally with:
+emergency), and a live redirect-guard test against the pinned opencode runtime whenever it is built (also available as
+`tests\test-redirect.ps1` with `BUDDY_TEST_OPENCODE` set to the pinned executable). Run the same static check locally with:
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-code.ps1

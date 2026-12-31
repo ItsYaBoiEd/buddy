@@ -218,7 +218,7 @@ function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.15.2'
+    return '0.15.3'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {
