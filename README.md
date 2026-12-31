@@ -3,6 +3,8 @@
 [![CI](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml/badge.svg)](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml)
 
 <p><picture>
+  <source media="(max-width: 600px)" type="video/mp4" srcset="https://github.com/user-attachments/assets/65ba3c88-70df-474a-bdb4-d9a91c59c41a">
+  <source type="video/mp4" srcset="https://github.com/user-attachments/assets/7386a05a-61df-4183-a255-2c945a96dde0">
   <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/bro-levels-phone.avif">
   <source type="image/avif" srcset="docs/loops/bro-levels.avif">
   <img src="docs/loops/bro-levels.png" alt="buddy answers the same question at all five bro levels, from a friend of a friend to a brother from another mother" width="100%">
@@ -24,6 +26,8 @@ accept this. See [LICENSE](LICENSE) for the full licence text.
 ## Install (Windows 11)
 
 <p><picture>
+  <source media="(max-width: 600px)" type="video/mp4" srcset="https://github.com/user-attachments/assets/431cb324-2cab-47f0-80da-d53ee85da55c">
+  <source type="video/mp4" srcset="https://github.com/user-attachments/assets/11edc189-8d8f-4cd5-80ef-d2d0266f14c1">
   <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/install-phone.avif">
   <source type="image/avif" srcset="docs/loops/install.avif">
   <img src="docs/loops/install.png" alt="One line pasted into PowerShell installs buddy and starts it" width="100%">
@@ -63,6 +67,8 @@ macOS support is **beta**: the installer is tested on macOS CI with `/bin/bash` 
 - **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
 - **Freedom levels:** Chat and search only; Ask first (default - asks before searching the web, opening web pages and anything outside its folder); Full freedom (can do anything your Windows account can, including reading keys, opening local/private links and changing buddy's files - use only when you trust the request). You can change this later with `buddy --setup`.
   <p><picture>
+    <source media="(max-width: 600px)" type="video/mp4" srcset="https://github.com/user-attachments/assets/6fdf61de-0905-4cb7-9a10-84fd08f4cd8c">
+    <source type="video/mp4" srcset="https://github.com/user-attachments/assets/d775eb9d-0f40-499c-99ec-653411c74f9d">
     <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/asks-first-phone.avif">
     <source type="image/avif" srcset="docs/loops/asks-first.avif">
     <img src="docs/loops/asks-first.png" alt="buddy asks before it opens a web page: Allow once, Always allow or Reject" width="100%">
@@ -131,6 +137,8 @@ buddy's maker receives referral credit or benefits.
 **Or open `buddy hub` (also the `buddy hub` desktop icon on Windows).** It is a full-screen ASCII dashboard in its own terminal window with arrow-key navigation: see your provider, model, phone status and notes at a glance, then open buddy, sign in with OpenRouter, pair a phone, switch model/style, manage scheduled check-ins, edit settings (←→ changes, S saves and closes the window automatically), check privacy or run the doctor. On narrow terminals it switches to a clean single-column layout. Great for setup and wiring without memorising commands.
 
 <p><picture>
+  <source media="(max-width: 600px)" type="video/mp4" srcset="https://github.com/user-attachments/assets/15dc21e5-0f14-4634-af59-55dcd6d12036">
+  <source type="video/mp4" srcset="https://github.com/user-attachments/assets/669d0eda-5adc-4c91-ad41-2e03b20ca218">
   <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/hub-phone.avif">
   <source type="image/avif" srcset="docs/loops/hub.avif">
   <img src="docs/loops/hub.png" alt="buddy hub worked with the arrow keys: phone, settings, save" width="100%">
@@ -158,6 +166,8 @@ and phone at login) or `buddy --privacy` (see what is stored and where).
 ## Phone buddy
 
 <p><picture>
+  <source media="(max-width: 600px)" type="video/mp4" srcset="https://github.com/user-attachments/assets/7813f185-bee2-43c9-93ee-e5a7dfa08bb2">
+  <source type="video/mp4" srcset="https://github.com/user-attachments/assets/c05e705b-8822-4a7b-8d64-3f146d1318f1">
   <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/same-chat-phone.avif">
   <source type="image/avif" srcset="docs/loops/same-chat.avif">
   <img src="docs/loops/same-chat.png" alt="Scan the code on your PC and the same chat carries on from your phone" width="100%">
