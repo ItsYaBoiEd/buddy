@@ -23,6 +23,39 @@ function Get-BuddyPresets([string]$AppDir) {
     }
 }
 
+function Get-BuddyPersonalities([string]$AppDir) {
+    $fallback = @(
+        [pscustomobject]@{ id = 'friendly'; name = 'Friendly and clear'; description = 'Warm, calm and easy to talk to - the default buddy voice.'; prompt = "Personality: Friendly and clear. Keep buddy's default warm, calm, concise voice: explain things in everyday words, lead with the answer, and be honest about what you do not know. A little gentle humour is fine when it fits." },
+        [pscustomobject]@{ id = 'bro'; name = 'Bro'; description = 'Down-to-earth, blunt and cheeky; swears casually when it fits.'; prompt = "Personality: Bro. Talk like a close, down-to-earth friend with a cheeky sense of humour. Be casual and blunt and say how it is. When something goes wrong or the user says something is wrong, react like a real friend would (for example `"yeah, that's fucked up, man`") instead of corporate-speak. Use casual profanity freely when it fits the moment (damn, hell, shit, fucked up), but never aim profanity as an insult at the user, and never let the vibe replace a clear, useful, honest answer. Keep answers short and practical with no filler or lectures. Keep buddy's safety rules: still refuse harmful or dishonest requests plainly in the same casual voice, and never invent facts, links or results." }
+    )
+    $file = [IO.Path]::Combine($AppDir, 'profile', 'personalities.json')
+    if (-not [IO.File]::Exists($file)) { return $fallback }
+    try {
+        $parsed = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file))
+        $items = @()
+        foreach ($item in @($parsed)) {
+            if ($null -ne $item -and $item.id -and $item.prompt) { $items += $item }
+        }
+        if ($items.Count -gt 0) { return $items }
+    } catch {
+        Write-BuddyCatch -Context "reading personality presets $file" -ErrorRecord $_ -Level 'DEBUG'
+    }
+    return $fallback
+}
+
+function Get-BuddyPersonality([string]$AppDir, [string]$Id) {
+    $items = @(Get-BuddyPersonalities $AppDir)
+    if ($Id) {
+        foreach ($item in $items) { if ([string]$item.id -ieq $Id) { return $item } }
+    }
+    return $items[0]
+}
+
+function Get-BuddyPersonalityText([string]$AppDir, [string]$Id) {
+    $personality = Get-BuddyPersonality $AppDir $Id
+    return ([string]$personality.prompt).Trim() + "`n"
+}
+
 function Get-BuddyUseCases([string]$AppDir) {
     $file = [IO.Path]::Combine($AppDir, 'profile', 'use-cases.json')
     $cases = @()
@@ -97,7 +130,7 @@ function Set-BuddyInstructions([string]$ConfigDir) {
     if (-not [IO.File]::Exists($configFile)) { return }
     try {
         $config = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($configFile))
-        $managed = @('level.md', 'persona.md', 'style.md', 'notes.md')
+        $managed = @('level.md', 'persona.md', 'personality.md', 'style.md', 'notes.md')
         $names = [Collections.Generic.List[string]]::new()
         foreach ($name in $managed) {
             if ([IO.File]::Exists([IO.Path]::Combine($ConfigDir, $name))) { $names.Add($name) }

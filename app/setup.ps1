@@ -354,6 +354,7 @@ try {
     } elseif (-not $SwitchOnly -and -not $failure -and -not $beginnerMode) {
         Read-KeenableKey
     }
+    $personalityId = Read-BuddyPersonalityChoice -AppDir $PSScriptRoot -Previous $previous -Saved $saved -SkipPrompt ($NonInteractive -or $SwitchOnly)
     $levelFile = [IO.Path]::Combine($profileDir, 'levels', $Level)
     if ($toolsEnabled) {
         $rules = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$levelFile.json"))
@@ -371,7 +372,7 @@ try {
         Get-ProviderModels $matchedPreset
     }
     $apiKeyRef = if ($usesDpapi) { '{env:BUDDY_API_KEY}' } else { '{file:key.txt}' }
-    $instructionFiles = @('level.md', 'persona.md')
+    $instructionFiles = @('level.md', 'persona.md', 'personality.md')
     if ([IO.File]::Exists((Join-Path $configDir 'style.md'))) { $instructionFiles += 'style.md' }
     if ([IO.File]::Exists((Join-Path $configDir 'notes.md'))) { $instructionFiles += 'notes.md' }
     $existingCompaction = $null
@@ -384,7 +385,7 @@ try {
             if ($existingConfig.PSObject.Properties['instructions'] -and $null -ne $existingConfig.instructions) {
                 foreach ($entry in @($existingConfig.instructions)) {
                     $text = [string]$entry
-                    if ($text -and (@('level.md', 'persona.md', 'style.md', 'notes.md') -notcontains $text) -and ($existingCustomInstructions -notcontains $text)) {
+                    if ($text -and (@('level.md', 'persona.md', 'personality.md', 'style.md', 'notes.md') -notcontains $text) -and ($existingCustomInstructions -notcontains $text)) {
                         $existingCustomInstructions += $text
                     }
                 }
@@ -418,7 +419,7 @@ try {
         $parsedHandoff = 0
         if ([int]::TryParse([string]$previous.handoffAfter, [ref]$parsedHandoff)) { $handoffAfter = $parsedHandoff }
     }
-    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; handoffAfter = $handoffAfter}
+    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; personality = $personalityId; handoffAfter = $handoffAfter}
     $null = [IO.Directory]::CreateDirectory($configDir)
     if ($serverSetup) {
         $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
@@ -427,6 +428,7 @@ try {
     }
     Save-File (Join-Path $configDir 'level.md') $levelBytes
     Save-File (Join-Path $configDir 'persona.md') ($utf8.GetBytes((Get-BuddyPersonaText $PSScriptRoot $useCase)))
+    Save-File (Join-Path $configDir 'personality.md') ($utf8.GetBytes((Get-BuddyPersonalityText $PSScriptRoot $personalityId)))
     $agents = Join-Path $configDir 'AGENTS.md'
     if (-not [IO.File]::Exists($agents)) {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))

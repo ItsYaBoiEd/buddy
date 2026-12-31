@@ -66,6 +66,8 @@ hides custom endpoints, the full-freedom level, phone-at-login and the optional 
 chat-history retention. **2 Advanced** shows every provider, Other/custom endpoints, all freedom levels, phone-at-login
 and the search-key prompt (and a sensible everyday persona). Change the style later in `buddy --settings`.
 
+**How buddy talks to you (personality):** near the end of setup pick **1 Friendly and clear** (the default warm, calm buddy voice) or **2 Bro** - down-to-earth, blunt, cheeky and casual, swearing when it fits (still keeps buddy's safety rules and useful answers). Your choice is saved as `personality.md`, added to buddy's instructions and applies to all your chats; rerun `buddy --setup` to change it later.
+
 **What you mostly want help with** shapes a short `persona.md` instruction that setup adds to buddy's system prompt, and
 gives you 4–5 ready-to-paste starter messages at the end of setup (and anytime with `buddy --examples`). Setup also
 installs slash-command personalities you can switch to inside any chat: `/writer`, `/coder`, `/research`, `/learn` and

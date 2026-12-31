@@ -77,6 +77,21 @@ function Show-BuddyPresetKeyPage($Preset) {
     Write-Host $Preset.note
 }
 
+function Read-BuddyPersonalityChoice {
+    param([string]$AppDir, [string]$Previous = '', [string]$Saved = '', [bool]$SkipPrompt = $false)
+    $items = @(Get-BuddyPersonalities $AppDir)
+    $defaultId = 'friendly'
+    if ($Saved -and $Saved.PSObject.Properties['personality'] -and $Saved.personality) { $defaultId = [string]$Saved.personality }
+    elseif ($Previous -and $Previous.PSObject.Properties['personality'] -and $Previous.personality) { $defaultId = [string]$Previous.personality }
+    $default = 1
+    for ($i = 0; $i -lt $items.Count; $i++) { if ([string]$items[$i].id -ieq $defaultId) { $default = $i + 1 } }
+    if ($SkipPrompt) { return [string]$items[$default - 1].id }
+    Write-Host 'How should buddy talk to you? This applies to all your chats; you can change it later with buddy --setup.'
+    for ($i = 0; $i -lt $items.Count; $i++) { Write-Host "$($i + 1) $($items[$i].name) - $($items[$i].description)" }
+    $choice = Read-Choice 'Personality' $items.Count $default
+    return [string]$items[$choice - 1].id
+}
+
 function Read-Key([string]$Current) {
     if (-not $script:BuddyKeyHelpShown) {
         $script:BuddyKeyHelpShown = $true
