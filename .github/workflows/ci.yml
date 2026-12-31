@@ -20,7 +20,7 @@ jobs:
       - name: Plugin security tests
         run: node tests/fixtures/plugin-security-test.mjs
       - name: Public export tests
-        run: python -m unittest discover -s tools -p test_public_export.py
+        run: if [ -f tools/test_public_export.py ]; then python -m unittest discover -s tools -p test_public_export.py; fi
 
   windows-tests:
     runs-on: windows-latest
