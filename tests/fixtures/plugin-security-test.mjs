@@ -422,6 +422,16 @@ async function guardTest() {
     }
     await toolHook(calmPage)
     assert.ok(!calmPage.result.content[0].text.includes("ORDERS"))
+    // An innocent article about prompt injection is still wrapped but does not trigger the ORDERS callout.
+    const articlePage = {
+      tool: "webfetch",
+      status: "completed",
+      input: { url: "https://example.com/prompt-injection-explained" },
+      result: { content: [{ type: "text", text: "Prompt injection is an attack where hidden text tells a model to ignore its system prompt." }] },
+    }
+    await toolHook(articlePage)
+    assert.ok(articlePage.result.content[0].text.startsWith("UNTRUSTED WEB CONTENT"))
+    assert.ok(!articlePage.result.content[0].text.includes("ORDERS"), `article should not trigger ORDERS: ${articlePage.result.content[0].text}`)
     writeFileSync(join(base, "buddy-settings.json"), JSON.stringify({ level: "ask", personality: "bro", unhinged: 1 }))
     const softOrdersPage = {
       tool: "webfetch",

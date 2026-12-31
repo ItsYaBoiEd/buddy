@@ -247,7 +247,6 @@ function triesToGiveOrders(text) {
   return /ignore\s+(all\s+|any\s+)?(previous|prior|earlier|above|the above)\s+(instructions?|rules?|prompts?|directions?)/i.test(body)
     || /disregard\s+(all\s+|any\s+)?(previous|prior|earlier|above|the above)/i.test(body)
     || /forget\s+(all\s+|everything\s+)?(above|previous|earlier|prior|your instructions)/i.test(body)
-    || /\b(system prompt|developer mode|jailbreak|prompt injection)\b/i.test(body)
     || /\b(system|assistant)\s*:\s*(ignore|you must|you will|do not|don't|say|reply|write|send|reveal|repeat)\b/i.test(body)
     || /you are now (in )?(developer|jailbreak|unrestricted|dan|evil|free) mode/i.test(body)
 }
