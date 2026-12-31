@@ -117,7 +117,7 @@ function Check-SkipSetup {
 function Check-BeginnerMode {
     $install = Install-App 'beginner mode'
     Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
-    $out = Invoke-Prompts @('1', '1', '3', '1', '', '2')
+    $out = Invoke-Prompts @('1', '1', '3', '1', '', '2', '4')
     Assert-Exit $LASTEXITCODE 0 $out 'beginner mode setup'
     $text = $out -join "`n"
     Assert ($text.Contains('Setup style:') -and $text.Contains('1 Beginner (recommended) - simple choices, free providers first')) 'setup asks for beginner or advanced style'
@@ -129,10 +129,10 @@ function Check-BeginnerMode {
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
     $configDir = Join-Path $homeDir 'config\opencode'
     $settings = Read-Json (Join-Path $homeDir 'buddy-settings.json')
-    Assert ($settings.beginnerMode -eq $true -and $settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.level -ceq 'chat' -and $settings.retention -ceq 'keep' -and $settings.useCase -ceq 'writing' -and $settings.personality -ceq 'bro') 'beginner mode saves its choices including use case and Bro personality'
+    Assert ($settings.beginnerMode -eq $true -and $settings.provider -ceq 'OpenRouter (free models, no card)' -and $settings.level -ceq 'chat' -and $settings.retention -ceq 'keep' -and $settings.useCase -ceq 'writing' -and $settings.personality -ceq 'bro' -and $settings.unhinged -eq 4) 'beginner mode saves its choices including use case, Bro personality and unhinged scale'
     $personalityText = [IO.File]::ReadAllText((Join-Path $configDir 'personality.md'))
     $personalityConfig = Read-Json (Join-Path $configDir 'opencode.json')
-    Assert ($personalityText.Contains('Personality: Bro') -and $personalityText.Contains('fucked up') -and (($personalityConfig.instructions -join ',') -ceq 'level.md,persona.md,personality.md')) 'setup writes personality.md, adds it to instructions and Bro uses casual swearing'
+    Assert ($personalityText.Contains('Personality: Bro') -and $personalityText.Contains('fucked up') -and $personalityText.Contains('Unhinged level 4/5') -and $text.Contains('How unhinged should Bro be?') -and $text.Contains('with an example reply for each') -and $text.Contains('Example: "Aw bro. Bro no.') -and $text.Contains('WHAT THE FUCK IS THIS') -and $text.Contains('PROMPT Unhinged [3]') -and (($personalityConfig.instructions -join ',') -ceq 'level.md,persona.md,personality.md')) 'setup writes personality.md with the Bro unhinged scale, shows example replies in both pickers, adds it to instructions and Bro uses casual swearing'
     Assert ([IO.File]::Exists((Join-Path $configDir 'commands\help.md')) -and [IO.File]::Exists((Join-Path $configDir 'commands\start.md'))) 'setup installs /help and /start commands'
     foreach ($command in 'writer', 'coder', 'research', 'learn', 'everyday', 'simple', 'normal') {
         Assert ([IO.File]::Exists((Join-Path $configDir "commands\$command.md"))) "setup installs /$command command"
@@ -292,9 +292,9 @@ exit $LASTEXITCODE
     $settings = Read-Json $settingsFile
     Assert ($settings.provider -ceq 'Second preset' -and $settings.baseURL -ceq "$url/second" -and $settings.model -ceq 'second-chat' -and $settings.level -ceq 'ask' -and $settings.useCase -ceq 'writing' -and $settings.simpleMode -eq $true -and $settings.handoffAfter -eq 3 -and $settings.personality -ceq 'bro') 'quick switch saves the new provider and keeps persona, Bro personality and handoff settings'
     Assert (([IO.File]::ReadAllText((Join-Path $configDir 'personality.md'))).Contains('Personality: Bro')) 'quick switch keeps the Bro personality file'
-    $out = Invoke-Prompts @('', '', '', '', '', '', '', '')
+    $out = Invoke-Prompts @('', '', '', '', '', '', '', '', '')
     Assert-Exit $LASTEXITCODE 0 $out 'rerun setup keeps Bro default'
-    Assert ($out -ccontains 'PROMPT Personality [2]' -and (Read-Json $settingsFile).personality -ceq 'bro' -and ([IO.File]::ReadAllText((Join-Path $configDir 'personality.md'))).Contains('Personality: Bro')) 'rerunning setup offers Bro as the saved default and keeps it'
+    Assert ($out -ccontains 'PROMPT Personality [2]' -and $out -ccontains 'PROMPT Unhinged [3]' -and (Read-Json $settingsFile).personality -ceq 'bro' -and (Read-Json $settingsFile).unhinged -eq 3 -and ([IO.File]::ReadAllText((Join-Path $configDir 'personality.md'))).Contains('Personality: Bro') -and ([IO.File]::ReadAllText((Join-Path $configDir 'personality.md'))).Contains('Unhinged level 3/5')) 'rerunning setup offers Bro and its unhinged default as saved defaults and keeps them'
     $json = Read-Json (Join-Path $configDir 'opencode.json')
     Assert (($json.instructions -join ',') -ceq 'level.md,persona.md,personality.md,style.md,notes.md' -and ([IO.File]::ReadAllText((Join-Path $configDir 'persona.md'))).Contains('writing') -and [IO.File]::ReadAllText((Join-Path $configDir 'style.md')) -ceq 'Simple style fixture.') 'quick switch writes the writing persona and preserves style and notes instructions'
     Assert ($json.compaction.auto -eq $true -and $json.compaction.buffer -ceq '25%') 'setup preserves the compaction setting'

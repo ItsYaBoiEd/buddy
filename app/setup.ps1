@@ -355,6 +355,7 @@ try {
         Read-KeenableKey
     }
     $personalityId = Read-BuddyPersonalityChoice -AppDir $PSScriptRoot -Previous $previous -Saved $saved -SkipPrompt ($NonInteractive -or $SwitchOnly)
+    $unhinged = if ($personalityId -ieq 'bro') { Read-BuddyUnhingedChoice -Previous $previous -Saved $saved -SkipPrompt ($NonInteractive -or $SwitchOnly) } else { 3 }
     $levelFile = [IO.Path]::Combine($profileDir, 'levels', $Level)
     if ($toolsEnabled) {
         $rules = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText("$levelFile.json"))
@@ -419,7 +420,7 @@ try {
         $parsedHandoff = 0
         if ([int]::TryParse([string]$previous.handoffAfter, [ref]$parsedHandoff)) { $handoffAfter = $parsedHandoff }
     }
-    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; personality = $personalityId; handoffAfter = $handoffAfter}
+    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; personality = $personalityId; unhinged = $unhinged; handoffAfter = $handoffAfter}
     $null = [IO.Directory]::CreateDirectory($configDir)
     if ($serverSetup) {
         $levelBytes = $utf8.GetBytes((Get-LevelText "$levelFile.md"))
@@ -428,7 +429,7 @@ try {
     }
     Save-File (Join-Path $configDir 'level.md') $levelBytes
     Save-File (Join-Path $configDir 'persona.md') ($utf8.GetBytes((Get-BuddyPersonaText $PSScriptRoot $useCase)))
-    Save-File (Join-Path $configDir 'personality.md') ($utf8.GetBytes((Get-BuddyPersonalityText $PSScriptRoot $personalityId)))
+    Save-File (Join-Path $configDir 'personality.md') ($utf8.GetBytes((Get-BuddyPersonalityText $PSScriptRoot $personalityId $unhinged)))
     $agents = Join-Path $configDir 'AGENTS.md'
     if (-not [IO.File]::Exists($agents)) {
         Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))

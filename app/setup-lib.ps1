@@ -87,9 +87,33 @@ function Read-BuddyPersonalityChoice {
     for ($i = 0; $i -lt $items.Count; $i++) { if ([string]$items[$i].id -ieq $defaultId) { $default = $i + 1 } }
     if ($SkipPrompt) { return [string]$items[$default - 1].id }
     Write-Host 'How should buddy talk to you? This applies to all your chats; you can change it later with buddy --setup.'
-    for ($i = 0; $i -lt $items.Count; $i++) { Write-Host "$($i + 1) $($items[$i].name) - $($items[$i].description)" }
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        Write-Host "$($i + 1) $($items[$i].name) - $($items[$i].description)"
+        if ($items[$i].PSObject.Properties['example'] -and $items[$i].example) { Write-Host "   Example: `"$($items[$i].example)`"" }
+    }
     $choice = Read-Choice 'Personality' $items.Count $default
     return [string]$items[$choice - 1].id
+}
+
+function Read-BuddyUnhingedChoice {
+    param($Previous = $null, $Saved = $null, [bool]$SkipPrompt = $false)
+    $default = 3
+    if ($Saved -and $Saved.PSObject.Properties['unhinged'] -and $Saved.unhinged) { $default = [int]$Saved.unhinged }
+    elseif ($Previous -and $Previous.PSObject.Properties['unhinged'] -and $Previous.unhinged) { $default = [int]$Previous.unhinged }
+    if ($default -lt 1 -or $default -gt 5) { $default = 3 }
+    if ($SkipPrompt) { return $default }
+    Write-Host 'How unhinged should Bro be? (1 chill -> 5 fully unhinged, with an example reply for each)'
+    Write-Host '1 Chill - light swearing, mostly normal'
+    Write-Host "   Example: `"Ah, that's annoying. No stress - line 12's missing a bracket; pop it in and it'll run.`""
+    Write-Host '2 Feisty - casual with a bit of bite'
+    Write-Host "   Example: `"Oof, rough one. Line 12's missing a bracket - slap it in and we're good.`""
+    Write-Host '3 Standard - normal Bro (default)'
+    Write-Host "   Example: `"Aw bro. Bro no. Who hurt this code? Line 12's missing a bracket. Slap that in and we ride.`""
+    Write-Host '4 Unhinged - louder, sweary, more chaos'
+    Write-Host "   Example: `"BRO. What the hell happened to this poor thing? Line 12's missing a bracket, you absolute menace. Fix it before it bites us.`""
+    Write-Host '5 Fully unhinged - zero chill'
+    Write-Host "   Example: `"WHAT THE FUCK IS THIS. This code's been through a blender. Line 12's missing a bracket, you glorious disaster. Slap it in and let's goooo.`""
+    return [int](Read-Choice 'Unhinged' 5 $default)
 }
 
 function Read-Key([string]$Current) {
