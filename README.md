@@ -186,6 +186,18 @@ same background buddy service, so they share chats and settings.
 
 ## First things to try
 
+<p><picture>
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/whole-job-phone.avif">
+  <source type="image/avif" srcset="docs/loops/whole-job.avif">
+  <img src="docs/loops/whole-job.png" alt="buddy reads a messy folder of nine files, skips the copy and the to-do note, and makes one page with totals by month" width="100%">
+</picture></p>
+
+<p><picture>
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/fixes-code-phone.avif">
+  <source type="image/avif" srcset="docs/loops/fixes-code.avif">
+  <img src="docs/loops/fixes-code.png" alt="buddy finds the wrong line in a script, fixes it, asks before running it, then checks four bills that all come out right" width="100%">
+</picture></p>
+
 Type anything in buddy to start. If you're not sure what to ask, try one of these:
 
 - "Summarize this page: <paste a link>"
