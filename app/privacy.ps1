@@ -123,11 +123,29 @@ switch ($actionName) {
         else { $target = @(Select-BuddySessionsToClear $sessions -Days $Days) }
         if ($sessions.Count -eq 0) { Write-Host 'No chats to clear.'; exit 0 }
         if ($target.Count -eq 0) { Write-Host "No chats older than $Days days."; exit 0 }
+        $checkins = Get-BuddyCheckInSessionIds $root
+        if (-not $checkins.Ok) { Write-Host 'Could not check scheduled check-ins right now, so nothing was cleared.'; exit 1 }
+        $checkinIds = @($checkins.Ids)
+        $checkinTarget = @($target | Where-Object { $checkinIds -contains [string]$_.id })
+        $normalTarget = @($target | Where-Object { $checkinIds -notcontains [string]$_.id })
+        $includeCheckins = $false
+        if ($checkinTarget.Count -gt 0) {
+            if ($Yes) {
+                $includeCheckins = $true
+                Write-Host "Including $($checkinTarget.Count) chat(s) used by scheduled check-ins."
+            } else {
+                $answer = (Read-Host "$($checkinTarget.Count) chat(s) belong to scheduled check-ins. Delete them too? Their check-ins will stop working. (y/N)").Trim()
+                $includeCheckins = $answer -in 'y', 'yes'
+                if (-not $includeCheckins) { Write-Host "Keeping $($checkinTarget.Count) check-in chat(s)." }
+            }
+        }
+        $toDelete = if ($includeCheckins) { $target } else { $normalTarget }
+        if ($toDelete.Count -eq 0) { Write-Host 'Nothing was deleted.'; exit 0 }
         if (-not $Yes) {
-            $answer = Read-Host "Delete $($target.Count) chat(s)? This cannot be undone. (y/N)"
+            $answer = Read-Host "Delete $($toDelete.Count) chat(s)? This cannot be undone. (y/N)"
             if ($answer.Trim() -notin 'y', 'yes') { Write-Host 'Nothing was deleted.'; exit 0 }
         }
-        $deleted = Clear-BuddySessions $root $target
+        $deleted = Clear-BuddySessions $root $toDelete
         Write-Host "Cleared $deleted chat(s). Files in buddy's work folder were not touched."
     }
     'export' {
@@ -196,10 +214,17 @@ switch ($actionName) {
                 Save-BuddySettings $root $settings
                 Write-Host "Chat history: $(Get-BuddyRetentionLabel $settings['retention'])"
             } elseif ($choice -eq 2) {
-                $settings['phoneAutostart'] = -not $autostart
+                $wanted = -not $autostart
+                $settings['phoneAutostart'] = $wanted
                 Save-BuddySettings $root $settings
-                Set-BuddyPhoneAutostart $root ([bool]$settings['phoneAutostart'])
-                Write-Host "Phone buddy at login: $(if ($settings['phoneAutostart']) { 'yes' } else { 'no' })"
+                $changed = Set-BuddyPhoneAutostart $root $wanted
+                if ($wanted -and -not $changed) {
+                    $settings['phoneAutostart'] = $false
+                    Save-BuddySettings $root $settings
+                    Write-Host 'Phone buddy at login: could not be turned on. Fix the error above and try again.'
+                } else {
+                    Write-Host "Phone buddy at login: $(if ($settings['phoneAutostart']) { 'yes' } else { 'no' })"
+                }
             } elseif ($choice -eq 3) {
                 $settings['beginnerMode'] = -not $beginner
                 Save-BuddySettings $root $settings

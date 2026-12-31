@@ -439,7 +439,7 @@ function Invoke-BuddyHubAction {
                     if ($key.Key -in 'Down', 'J') { $editIndex = ($editIndex + 1) % 3; continue }
                     if ($key.Key -eq 'S' -or $key.Char -eq 's') {
                         Save-BuddySettings $Root $edit
-                        Set-BuddyPhoneAutostart $Root ([bool]$edit['phoneAutostart'])
+                        $null = Set-BuddyPhoneAutostart $Root ([bool]$edit['phoneAutostart'])
                         $result = 'saved'
                         break main
                     }

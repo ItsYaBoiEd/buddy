@@ -28,9 +28,5 @@
   {"action":"webfetch","resource":"https://[::*","effect":"deny"},
   {"action":"webfetch","resource":"https://[0:*","effect":"deny"},
   {"action":"webfetch","resource":"https://[f*","effect":"deny"},
-  {"action":"webfetch","resource":"https://[F*","effect":"deny"},
-  {"action":"webfetch","resource":"https://*.local*","effect":"deny"},
-  {"action":"webfetch","resource":"https://*.lan*","effect":"deny"},
-  {"action":"webfetch","resource":"https://*.home*","effect":"deny"},
-  {"action":"webfetch","resource":"https://*.internal*","effect":"deny"}
+  {"action":"webfetch","resource":"https://[F*","effect":"deny"}
 ]

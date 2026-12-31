@@ -133,6 +133,11 @@ try {
     Assert ($stop.Contains("Couldn't close the earlier buddy. Restart the server if this keeps happening.")) 'Missing Linux launch failure message.'
     Assert ($stop.Contains('Closing buddy, which is still open in another session.')) 'Missing Linux uninstall closing message.'
     Assert ($stop.Contains("Couldn't close buddy. Restart the server, then run buddy --uninstall again.")) 'Missing Linux uninstall failure message.'
+    $trapGuard = $launcherText.IndexOf("trap '' INT")
+    $sttyOff = $launcherText.IndexOf('stty -isig')
+    $cleanupAfter = $launcherText.IndexOf('retention after')
+    $sttyOn = $launcherText.IndexOf('stty isig')
+    Assert ($trapGuard -ge 0 -and $sttyOff -gt $trapGuard -and $cleanupAfter -gt $sttyOff -and $sttyOn -gt $cleanupAfter) 'Linux launch guards post-close cleanup from Ctrl+C and restores terminal signals.'
     Assert (!$launcherText.Contains('Close buddy first, then run buddy --uninstall again.')) 'Linux uninstall still asks the user to close buddy.'
     Assert ($launcherText -cmatch '(?ms)^    --uninstall\).*?^        stop_buddy uninstall\n        update_bashrc remove$') 'Linux uninstall must stop buddy before removal.'
     $setup = $launcherText.IndexOf('"$root/pwsh/pwsh" -NoProfile')

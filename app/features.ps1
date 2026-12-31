@@ -379,3 +379,69 @@ function Test-BuddyInteractive {
         return $false
     }
 }
+
+function Get-BuddySessions([string]$Root) {
+    # A temporary server lets this work even before the shared service is started.
+    $result = Invoke-BuddyOpenCode $Root @('session', 'list', '--standalone', '--format', 'json')
+    if ($result.Code -ne 0) { return @() }
+    $text = ($result.Output -join "`n").Trim()
+    if (-not $text) { return @() }
+    try { $parsed = ConvertFrom-Json -InputObject $text } catch {
+        Write-BuddyCatch -Context 'reading the chat session list' -ErrorRecord $_
+        return @()
+    }
+    if ($null -eq $parsed) { return @() }
+    return @($parsed)
+}
+
+function Get-BuddySessionTimestamp($Session) {
+    $value = 0
+    if ($Session.PSObject.Properties['updated']) { $value = [long]$Session.updated }
+    elseif ($Session.PSObject.Properties['created']) { $value = [long]$Session.created }
+    return $value
+}
+
+function Select-BuddySessionsToClear($Sessions, [int]$Days = 0, [switch]$All, [string[]]$SkipIds = @()) {
+    if ($Days -le 0 -and -not $All) { return @() }
+    $cutoff = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - ([long]$Days * 86400000)
+    $selected = @()
+    foreach ($session in @($Sessions)) {
+        if ($SkipIds -contains [string]$session.id) { continue }
+        if ($All) { $selected += $session; continue }
+        $stamp = Get-BuddySessionTimestamp $session
+        if ($stamp -gt 0 -and $stamp -lt $cutoff) { $selected += $session }
+    }
+    return $selected
+}
+
+function Clear-BuddySessions([string]$Root, $Sessions) {
+    $deleted = 0
+    foreach ($session in @($Sessions)) {
+        if (-not $session.id) { continue }
+        $result = Invoke-BuddyOpenCode $Root @('session', 'delete', '--standalone', ([string]$session.id))
+        if ($result.Code -eq 0) { $deleted++ }
+    }
+    return $deleted
+}
+
+function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
+    $settings = Read-BuddySettings $Root
+    $retention = if ($settings.Contains('retention') -and $settings.retention) { [string]$settings.retention } else { 'keep' }
+    if ($Stage -eq 'before' -and $retention -notin '7', '30') { return }
+    if ($Stage -eq 'after' -and $retention -ne 'close') { return }
+    $checkins = Get-BuddyCheckInSessionIds $Root
+    if (-not $checkins.Ok) {
+        Write-BuddyLog -Message 'chat cleanup skipped because scheduled check-ins could not be read' -Level 'WARN' -Root $Root
+        return
+    }
+    $skip = @($checkins.Ids)
+    if ($Stage -eq 'before') {
+        $sessions = Get-BuddySessions $Root
+        $target = @(Select-BuddySessionsToClear $sessions -Days ([int]$retention) -SkipIds $skip)
+        $null = Clear-BuddySessions $Root $target
+    } elseif ($Stage -eq 'after' -and $retention -eq 'close') {
+        $sessions = Get-BuddySessions $Root
+        $target = @(Select-BuddySessionsToClear $sessions -All -SkipIds $skip)
+        $null = Clear-BuddySessions $Root $target
+    }
+}

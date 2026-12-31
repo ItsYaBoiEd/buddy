@@ -12,7 +12,7 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
 $cleared = @('OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME', 'OPENCODE_PASSWORD', 'OPENCODE_SERVER', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_SERVER_NEW')
 $snapshot = @{}
-foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT', 'BUDDY_TEST_STARTUP_DIR', 'BUDDY_DISABLE_UPDATE_CHECK', 'BUDDY_NO_WELCOME', 'BUDDY_TEST_INTERACTIVE', 'BUDDY_DISABLE_STATUS_CHECK')) {
+foreach ($name in $cleared + @('TEMP', 'TMP', 'ERRORLEVEL', 'BUDDY_HOME', 'BUDDY_TEST_CAPTURE', 'BUDDY_TEST_SESSIONS', 'BUDDY_TEST_AUTOMATIONS', 'BUDDY_TEST_AUTOMATIONS_FAIL', 'BUDDY_TEST_SETUP_LOG', 'BUDDY_TEST_SETUP_FAIL', 'BUDDY_TEST_NO_WAIT', 'BUDDY_TEST_STARTUP_DIR', 'BUDDY_DISABLE_UPDATE_CHECK', 'BUDDY_NO_WELCOME', 'BUDDY_TEST_INTERACTIVE', 'BUDDY_DISABLE_STATUS_CHECK')) {
     $snapshot[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $listener = $null
@@ -460,26 +460,42 @@ function Check-Menu {
         $env:BUDDY_TEST_MACOS = $null
         $systemdDir = Join-Path $temp 'systemd user'
         $env:BUDDY_TEST_SYSTEMD_DIR = $systemdDir
-        Set-BuddyPhoneAutostart $testRoot $true
+        $unitOk = Set-BuddyPhoneAutostart $testRoot $true
         $unitPath = Join-Path $systemdDir 'buddy.service'
         $unit = [IO.File]::ReadAllText($unitPath)
         $serviceScript = [IO.File]::ReadAllText((Get-BuddyServiceScriptPath $testRoot))
-        Assert ($unit.Contains('ExecStart=/bin/sh') -and $unit.Contains('WantedBy=default.target') -and $serviceScript.Contains('serve --service') -and $serviceScript.Contains("BUDDY_HOME='")) 'Linux start at login writes a systemd user service that runs the shared background service'
-        Set-BuddyPhoneAutostart $testRoot $false
-        Assert (-not [IO.File]::Exists($unitPath)) 'Linux start at login off removes the systemd user unit'
+        Assert ($unitOk -eq $true -and $unit.Contains('ExecStart=/bin/sh') -and $unit.Contains('WantedBy=default.target') -and $serviceScript.Contains('serve --service') -and $serviceScript.Contains("BUDDY_HOME='")) 'Linux start at login writes a systemd user service that runs the shared background service'
+        $unitOff = Set-BuddyPhoneAutostart $testRoot $false
+        Assert ($unitOff -eq $true -and -not [IO.File]::Exists($unitPath)) 'Linux start at login off removes the systemd user unit'
         $env:BUDDY_TEST_LINUX = $null
         $env:BUDDY_TEST_MACOS = '1'
         $agentsDir = Join-Path $temp 'LaunchAgents'
         $env:BUDDY_TEST_LAUNCHAGENTS_DIR = $agentsDir
-        Set-BuddyPhoneAutostart $testRoot $true
+        $plistOk = Set-BuddyPhoneAutostart $testRoot $true
         $plistPath = Join-Path $agentsDir 'com.buddy.background.plist'
         $plist = [IO.File]::ReadAllText($plistPath)
-        Assert ($plist.Contains('RunAtLoad') -and $plist.Contains('start-service.sh') -and $plist.Contains('com.buddy.background')) 'macOS start at login writes a LaunchAgent for the shared background service'
-        Set-BuddyPhoneAutostart $testRoot $false
-        Assert (-not [IO.File]::Exists($plistPath)) 'macOS start at login off removes the LaunchAgent'
+        Assert ($plistOk -eq $true -and $plist.Contains('RunAtLoad') -and $plist.Contains('start-service.sh') -and $plist.Contains('com.buddy.background')) 'macOS start at login writes a LaunchAgent for the shared background service'
+        $plistOff = Set-BuddyPhoneAutostart $testRoot $false
+        Assert ($plistOff -eq $true -and -not [IO.File]::Exists($plistPath)) 'macOS start at login off removes the LaunchAgent'
     } finally {
         foreach ($name in $envBefore.Keys) { [Environment]::SetEnvironmentVariable($name, $envBefore[$name]) }
     }
+    $confirmDriver = Join-Path $temp 'confirm startup failure.ps1'
+    [IO.File]::WriteAllText($confirmDriver, @'
+param($AppDir, $Root)
+. (Join-Path $AppDir 'logging.ps1')
+. (Join-Path $AppDir 'features.ps1')
+. (Join-Path $AppDir 'schedule.ps1')
+function Read-Host([string]$Prompt) { Write-Host "PROMPT $Prompt"; return 'y' }
+function Read-BuddySettings([string]$Root) { return [ordered]@{ phoneAutostart = $false } }
+function Save-BuddySettings([string]$Root, $Settings) { Write-Host "SAVED phoneAutostart=$($Settings['phoneAutostart'])" }
+function Set-BuddyPhoneAutostart([string]$Root, [bool]$Enabled) { return $false }
+Confirm-BuddyCheckInStartup $Root
+'@, $utf8)
+    $out = & powershell.exe @psArgs $confirmDriver $app (Join-Path $temp 'confirm root')
+    $confirmText = $out -join "`n"
+    Assert-Exit $LASTEXITCODE 0 $out 'confirm startup failure'
+    Assert ($confirmText.Contains('Start at login could not be turned on.') -and $confirmText.Contains('SAVED phoneAutostart=False') -and -not $confirmText.Contains('Start at login is on.')) 'a failed start-at-login setup reports failure and reverts phoneAutostart instead of claiming it is on'
     $trigger = ConvertTo-BuddyScheduleTrigger 1
     Assert ($trigger.type -ceq 'cron' -and $trigger.cron -ceq '0 8 * * *') 'morning schedule trigger'
     $trigger = ConvertTo-BuddyScheduleTrigger 2 '18:30'
@@ -601,7 +617,11 @@ function Check-SecurityRecovery {
     }
     $node = Get-Command node -ErrorAction SilentlyContinue
     if ($node) {
-        $out = & $node.Source (Join-Path $fixtures 'plugin-security-test.mjs') 2>&1
+        $savedNodeEap = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $out = & $node.Source (Join-Path $fixtures 'plugin-security-test.mjs') 2>&1
+        } finally { $ErrorActionPreference = $savedNodeEap }
         Assert-Exit $LASTEXITCODE 0 $out 'plugin security tests'
     }
     Write-Output 'PASS security recovery: setup Skip keeps key, corrupt settings/notes are backed up and recovered, instructions custom entries kept, notes wrapped, helper env cleaned, plugin security tests passed.'
@@ -1218,7 +1238,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.16.5') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.16.6') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -1226,7 +1246,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.5')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.6')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -1241,6 +1261,9 @@ try {
     $newSession = (@{ id = 'ses_new'; title = 'New'; updated = $now; created = $now } | ConvertTo-Json -Compress)
     $env:BUDDY_TEST_SESSIONS = Join-Path $temp 'privacy sessions.json'
     [IO.File]::WriteAllText($env:BUDDY_TEST_SESSIONS, "[$oldSession, $newSession]", $utf8)
+    $automationFile = Join-Path $temp 'privacy automations.json'
+    [IO.File]::WriteAllText($automationFile, '{"data":[]}', $utf8)
+    $env:BUDDY_TEST_AUTOMATIONS = $automationFile
     $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'privacy capture.json'
     $deleteLog = $env:BUDDY_TEST_CAPTURE + '.deletes'
     $answersFile = Join-Path $temp 'privacy answers.json'
@@ -1276,6 +1299,25 @@ try {
     $deletes = @(Get-Content $deleteLog | ForEach-Object { (ConvertFrom-Json $_).args -join '|' })
     Assert (($out -join "`n").Contains('Cleared 2 chat(s).') -and ($deletes -join "`n").Contains('ses_old') -and ($deletes -join "`n").Contains('ses_new')) 'clear-chats yes deletes every chat'
 
+    $checkinSession = (@{ id = 'ses_checkin'; title = 'Scheduled: Check'; updated = $now - 40 * 86400000; created = $now - 40 * 86400000 } | ConvertTo-Json -Compress)
+    $checkinSessionsFile = Join-Path $temp 'privacy sessions checkin.json'
+    [IO.File]::WriteAllText($checkinSessionsFile, "[$oldSession, $newSession, $checkinSession]", $utf8)
+    [IO.File]::WriteAllText($automationFile, '{"data":[{"id":"aut_1","name":"Check","status":"active","sessionID":"ses_checkin"}]}', $utf8)
+    $env:BUDDY_TEST_SESSIONS = $checkinSessionsFile
+    if ([IO.File]::Exists($deleteLog)) { [IO.File]::Delete($deleteLog) }
+    [IO.File]::WriteAllText($answersFile, '["n","y"]', $utf8)
+    $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'privacy.ps1') $answersFile clear
+    Assert-Exit $LASTEXITCODE 0 $out 'clear chats keep check-in prompt'
+    $clearText = $out -join "`n"
+    $deleteText = @(Get-Content $deleteLog | ForEach-Object { (ConvertFrom-Json $_).args -join '|' }) -join "`n"
+    Assert ($clearText.Contains('PROMPT 1 chat(s) belong to scheduled check-ins. Delete them too? Their check-ins will stop working. (y/N)') -and $clearText.Contains('Keeping 1 check-in chat(s).') -and $clearText.Contains('PROMPT Delete 2 chat(s)? This cannot be undone. (y/N)') -and $clearText.Contains('Cleared 2 chat(s).') -and $deleteText.Contains('ses_old') -and $deleteText.Contains('ses_new') -and -not $deleteText.Contains('ses_checkin')) 'clear-chats asks before deleting check-in chats and keeps them when declined'
+    if ([IO.File]::Exists($deleteLog)) { [IO.File]::Delete($deleteLog) }
+    [IO.File]::WriteAllText($answersFile, '["y","y"]', $utf8)
+    $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'privacy.ps1') $answersFile clear
+    Assert-Exit $LASTEXITCODE 0 $out 'clear chats include check-in prompt'
+    $deleteText = @(Get-Content $deleteLog | ForEach-Object { (ConvertFrom-Json $_).args -join '|' }) -join "`n"
+    Assert (($out -join "`n").Contains('PROMPT Delete 3 chat(s)? This cannot be undone. (y/N)') -and $deleteText.Contains('ses_old') -and $deleteText.Contains('ses_new') -and $deleteText.Contains('ses_checkin')) 'clear-chats deletes check-in chats when the user confirms'
+
     $env:BUDDY_TEST_SESSIONS = $null
     $startupDir = Join-Path $temp 'startup'
     $env:BUDDY_TEST_STARTUP_DIR = $startupDir
@@ -1299,20 +1341,23 @@ try {
     $env:BUDDY_TEST_STARTUP_DIR = $null
 
     [IO.File]::WriteAllText($privacySettings, (ConvertTo-Json @{ provider = 'OpenRouter'; baseURL = 'https://openrouter.ai/api/v1'; model = 'openrouter/free'; level = 'ask'; tools = $true; retention = '7'; phoneAutostart = $false }), $utf8)
-    $env:BUDDY_TEST_SESSIONS = Join-Path $temp 'privacy sessions.json'
+    $env:BUDDY_TEST_SESSIONS = $checkinSessionsFile
     if ([IO.File]::Exists($deleteLog)) { [IO.File]::Delete($deleteLog) }
     $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'privacy capture.json'
     $out = & (Join-Path $install 'buddy.cmd') 2>&1
     Assert-Exit $LASTEXITCODE 17 $out 'retention launch'
     $deletes = if ([IO.File]::Exists($deleteLog)) { @(Get-Content $deleteLog | ForEach-Object { (ConvertFrom-Json $_).args -join '|' }) } else { @() }
-    Assert (($deletes -join "`n").Contains('session|delete|--standalone|ses_old') -and -not ($deletes -join "`n").Contains('ses_new')) 'launch applies 7-day chat retention'
+    $retentionDeleteText = $deletes -join "`n"
+    Assert ($retentionDeleteText.Contains('session|delete|--standalone|ses_old') -and -not $retentionDeleteText.Contains('ses_new') -and -not $retentionDeleteText.Contains('ses_checkin')) 'launch applies 7-day chat retention and keeps check-in chats'
     [IO.File]::WriteAllText($privacySettings, (ConvertTo-Json @{ provider = 'OpenRouter'; baseURL = 'https://openrouter.ai/api/v1'; model = 'openrouter/free'; level = 'ask'; tools = $true; retention = 'close'; phoneAutostart = $false }), $utf8)
     if ([IO.File]::Exists($deleteLog)) { [IO.File]::Delete($deleteLog) }
     $out = & powershell.exe @psArgs (Join-Path $install 'privacy.ps1') retention after
     Assert-Exit $LASTEXITCODE 0 $out 'retention after close'
     $deletes = @(Get-Content $deleteLog | ForEach-Object { (ConvertFrom-Json $_).args -join '|' })
-    Assert (($deletes -join "`n").Contains('ses_old') -and ($deletes -join "`n").Contains('ses_new')) 'retention after clears every chat when retention is close'
+    $retentionDeleteText = $deletes -join "`n"
+    Assert ($retentionDeleteText.Contains('ses_old') -and $retentionDeleteText.Contains('ses_new') -and -not $retentionDeleteText.Contains('ses_checkin')) 'retention after close clears every normal chat but keeps check-in chats'
     $env:BUDDY_TEST_SESSIONS = $null
+    $env:BUDDY_TEST_AUTOMATIONS = $null
 
     $out = & (Join-Path $install 'buddy.cmd') --doctor
     Assert-Exit $LASTEXITCODE 0 $out 'doctor healthy'
@@ -1487,7 +1532,7 @@ try {
 
     $privateUrls = @('https://localhost', 'https://localhost/*', 'https://localhost:*', 'https://127.0.*.*', 'https://10.*.*.*', 'https://192.168.*.*', 'https://169.254.*.*')
     $privateUrls += 16..31 | ForEach-Object { "https://172.$_.*.*" }
-    $privateUrls += 'https://[::*', 'https://[0:*', 'https://[f*', 'https://[F*', 'https://*.local*', 'https://*.lan*', 'https://*.home*', 'https://*.internal*'
+    $privateUrls += 'https://[::*', 'https://[0:*', 'https://[f*', 'https://[F*'
     $expectedRules = @{
         chat = '*:*:deny|websearch:*:ask|webfetch:https://*:ask'
         ask = '*:*:ask|websearch:*:ask|webfetch:https://*:ask|read:*:allow|edit:*:allow|external_directory:*:ask'

@@ -2,6 +2,7 @@
 # Persona, notes, compaction and status helpers live in features.ps1.
 . (Join-Path $PSScriptRoot 'logging.ps1')
 . (Join-Path $PSScriptRoot 'features.ps1')
+. (Join-Path $PSScriptRoot 'schedule.ps1')
 
 function Get-BuddyRoot([string]$Root) {
     if ($Root) { return [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') }
@@ -164,65 +165,10 @@ function Invoke-BuddyOpenCode([string]$Root, [string[]]$Arguments) {
     return @{ Code = $code; Output = @($output) }
 }
 
-function Get-BuddySessions([string]$Root) {
-    # A temporary server lets this work even before the shared service is started.
-    $result = Invoke-BuddyOpenCode $Root @('session', 'list', '--standalone', '--format', 'json')
-    if ($result.Code -ne 0) { return @() }
-    $text = ($result.Output -join "`n").Trim()
-    if (-not $text) { return @() }
-    try { $parsed = ConvertFrom-Json -InputObject $text } catch {
-        Write-BuddyCatch -Context 'reading the chat session list' -ErrorRecord $_
-        return @()
-    }
-    if ($null -eq $parsed) { return @() }
-    return @($parsed)
-}
-
-function Get-BuddySessionTimestamp($Session) {
-    $value = 0
-    if ($Session.PSObject.Properties['updated']) { $value = [long]$Session.updated }
-    elseif ($Session.PSObject.Properties['created']) { $value = [long]$Session.created }
-    return $value
-}
-
-function Select-BuddySessionsToClear($Sessions, [int]$Days = 0, [switch]$All) {
-    if ($All) { return @($Sessions) }
-    if ($Days -le 0) { return @() }
-    $cutoff = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - ([long]$Days * 86400000)
-    $selected = @()
-    foreach ($session in $Sessions) {
-        $stamp = Get-BuddySessionTimestamp $session
-        if ($stamp -gt 0 -and $stamp -lt $cutoff) { $selected += $session }
-    }
-    return $selected
-}
-
-function Clear-BuddySessions([string]$Root, $Sessions) {
-    $deleted = 0
-    foreach ($session in @($Sessions)) {
-        if (-not $session.id) { continue }
-        $result = Invoke-BuddyOpenCode $Root @('session', 'delete', '--standalone', ([string]$session.id))
-        if ($result.Code -eq 0) { $deleted++ }
-    }
-    return $deleted
-}
-
-function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
-    $settings = Read-BuddySettings $Root
-    $retention = if ($settings.Contains('retention') -and $settings.retention) { [string]$settings.retention } else { 'keep' }
-    if ($Stage -eq 'before') {
-        if ($retention -eq '7') { $sessions = Get-BuddySessions $Root; $null = Clear-BuddySessions $Root (Select-BuddySessionsToClear $sessions -Days 7) }
-        elseif ($retention -eq '30') { $sessions = Get-BuddySessions $Root; $null = Clear-BuddySessions $Root (Select-BuddySessionsToClear $sessions -Days 30) }
-    } elseif ($Stage -eq 'after' -and $retention -eq 'close') {
-        $sessions = Get-BuddySessions $Root
-        $null = Clear-BuddySessions $Root $sessions
-    }
-}
-
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.16.5'
+    return '0.16.6'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {
@@ -371,7 +317,7 @@ function Set-BuddySystemdAutostart([string]$Root, [bool]$Enabled) {
                 Write-BuddyCatch -Context 'reloading systemd units after removing buddy.service' -ErrorRecord $_ -Root $Root
             }
         }
-        return
+        return $true
     }
     $scriptPath = Write-BuddyServiceScript $Root
     if (-not [IO.Directory]::Exists($unitDir)) { $null = [IO.Directory]::CreateDirectory($unitDir) }
@@ -404,6 +350,7 @@ function Set-BuddySystemdAutostart([string]$Root, [bool]$Enabled) {
                 Write-BuddyLog -Message "enabling buddy.service failed (daemon-reload $reload, enable $enable)" -Level 'WARN' -Root $Root
                 Write-Host 'Could not start the systemd user service now. Run: systemctl --user enable --now buddy.service'
                 if ([IO.File]::Exists($exe)) { & $exe service start *> $null }
+                return $false
             }
             $lingerUser = if ($env:USER) { $env:USER } else { [Environment]::UserName }
             & loginctl enable-linger $lingerUser *> $null
@@ -413,8 +360,10 @@ function Set-BuddySystemdAutostart([string]$Root, [bool]$Enabled) {
             }
         } catch {
             Write-BuddyCatch -Context 'enabling the systemd user service for buddy' -ErrorRecord $_ -Root $Root
+            return $false
         }
     }
+    return $true
 }
 
 function Set-BuddyLaunchAgentAutostart([string]$Root, [bool]$Enabled) {
@@ -433,7 +382,7 @@ function Set-BuddyLaunchAgentAutostart([string]$Root, [bool]$Enabled) {
                 Write-BuddyCatch -Context "deleting $plistPath" -ErrorRecord $_ -Root $Root
             }
         }
-        return
+        return $true
     }
     $scriptPath = Write-BuddyServiceScript $Root
     if (-not [IO.Directory]::Exists($plistDir)) { $null = [IO.Directory]::CreateDirectory($plistDir) }
@@ -461,33 +410,45 @@ function Set-BuddyLaunchAgentAutostart([string]$Root, [bool]$Enabled) {
             $uid = (& id -u).Trim()
             & launchctl bootout "gui/$uid" $plistPath *> $null
             & launchctl bootstrap "gui/$uid" $plistPath *> $null
-            if ($LASTEXITCODE -ne 0) { Write-BuddyLog -Message "launchctl bootstrap failed with exit code $LASTEXITCODE" -Level 'WARN' -Root $Root }
+            if ($LASTEXITCODE -ne 0) {
+                Write-BuddyLog -Message "launchctl bootstrap failed with exit code $LASTEXITCODE" -Level 'WARN' -Root $Root
+                Write-Host 'Could not start the LaunchAgent now. Run buddy --phone start, or try again after fixing the error above.'
+                return $false
+            }
         } catch {
             Write-BuddyCatch -Context 'loading the buddy LaunchAgent' -ErrorRecord $_ -Root $Root
+            return $false
         }
     }
+    return $true
 }
 
 function Set-BuddyPhoneAutostart([string]$Root, [bool]$Enabled) {
-    if ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1') { Set-BuddySystemdAutostart $Root $Enabled; return }
-    if ($IsMacOS -or $env:BUDDY_TEST_MACOS -eq '1') { Set-BuddyLaunchAgentAutostart $Root $Enabled; return }
+    if ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1') { return (Set-BuddySystemdAutostart $Root $Enabled) }
+    if ($IsMacOS -or $env:BUDDY_TEST_MACOS -eq '1') { return (Set-BuddyLaunchAgentAutostart $Root $Enabled) }
     $startup = $env:BUDDY_TEST_STARTUP_DIR
     if (-not $startup) { $startup = [Environment]::GetFolderPath('Startup') }
-    if (-not $startup) { return }
+    if (-not $startup) { return $false }
     $link = [IO.Path]::Combine($startup, 'Phone buddy at login.lnk')
-    if ($Enabled) {
-        if (-not [IO.Directory]::Exists($startup)) { $null = [IO.Directory]::CreateDirectory($startup) }
-        $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut($link)
-        $shortcut.TargetPath = [IO.Path]::Combine($env:SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-        $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + [IO.Path]::Combine($Root, 'app', 'phone.ps1') + '" -Root "' + $Root + '" -Start'
-        $shortcut.WorkingDirectory = [IO.Path]::Combine($Root, 'app')
-        $shortcut.WindowStyle = 7
-        $icon = [IO.Path]::Combine($Root, 'runtime', 'opencode.exe')
-        if ([IO.File]::Exists($icon)) { $shortcut.IconLocation = $icon + ',0' }
-        $shortcut.Description = 'Restart Phone buddy when I sign in'
-        $shortcut.Save()
-    } elseif ([IO.File]::Exists($link)) {
-        [IO.File]::Delete($link)
+    try {
+        if ($Enabled) {
+            if (-not [IO.Directory]::Exists($startup)) { $null = [IO.Directory]::CreateDirectory($startup) }
+            $shell = New-Object -ComObject WScript.Shell
+            $shortcut = $shell.CreateShortcut($link)
+            $shortcut.TargetPath = [IO.Path]::Combine($env:SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+            $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + [IO.Path]::Combine($Root, 'app', 'phone.ps1') + '" -Root "' + $Root + '" -Start'
+            $shortcut.WorkingDirectory = [IO.Path]::Combine($Root, 'app')
+            $shortcut.WindowStyle = 7
+            $icon = [IO.Path]::Combine($Root, 'runtime', 'opencode.exe')
+            if ([IO.File]::Exists($icon)) { $shortcut.IconLocation = $icon + ',0' }
+            $shortcut.Description = 'Restart Phone buddy when I sign in'
+            $shortcut.Save()
+        } elseif ([IO.File]::Exists($link)) {
+            [IO.File]::Delete($link)
+        }
+        return $true
+    } catch {
+        Write-BuddyCatch -Context 'setting Phone buddy to start at login' -ErrorRecord $_ -Root $Root
+        return $false
     }
 }

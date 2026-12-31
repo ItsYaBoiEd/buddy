@@ -377,12 +377,12 @@ async function guardTest() {
     for (const url of ["https://[::ffff:8.8.8.8]/", "https://[2606:4700:4700::1111]/", "https://8.8.8.8/", "https://[::ffff:0:101:101]/"]) {
       assert.equal(await guard.blockedWebfetchReason(url), "", `expected allowed: ${url}`)
     }
-    assert.equal(guard.dnsRecordsHaveLowTtl([{ address: "8.8.8.8", ttl: 0 }]), true)
-    assert.equal(guard.dnsRecordsHaveLowTtl([{ address: "8.8.8.8", ttl: 1 }]), true)
-    assert.equal(guard.dnsRecordsHaveLowTtl([{ type: "CNAME", value: "x.example", ttl: 30 }]), true)
-    assert.equal(guard.dnsRecordsHaveLowTtl([{ type: "CNAME", value: "x.example", ttl: 59 }]), true)
-    assert.equal(guard.dnsRecordsHaveLowTtl([{ address: "8.8.8.8", ttl: 60 }]), false)
-    assert.equal(guard.dnsRecordsHaveLowTtl([{ address: "8.8.8.8", ttl: 300 }, {}]), false)
+    assert.equal(guard.dnsRecordsHaveZeroTtl([{ address: "8.8.8.8", ttl: 0 }]), true)
+    assert.equal(guard.dnsRecordsHaveZeroTtl([{ address: "8.8.8.8", ttl: 1 }]), false)
+    assert.equal(guard.dnsRecordsHaveZeroTtl([{ type: "CNAME", value: "x.example", ttl: 30 }]), false)
+    assert.equal(guard.dnsRecordsHaveZeroTtl([{ type: "CNAME", value: "x.example", ttl: 59 }]), false)
+    assert.equal(guard.dnsRecordsHaveZeroTtl([{ address: "8.8.8.8", ttl: 60 }]), false)
+    assert.equal(guard.dnsRecordsHaveZeroTtl([{ address: "8.8.8.8", ttl: 300 }, {}]), false)
     let hook
     let toolHook
     const ctx = {
@@ -529,10 +529,32 @@ async function guardTest() {
       assert.equal(rules.find((rule) => rule.resource === "https://localhost*"), undefined)
       assert.equal(rules.find((rule) => rule.resource === "https://127.0.*.*").effect, "deny")
       assert.equal(rules.find((rule) => rule.resource === "https://[::*").effect, "deny")
+      for (const resource of ["https://*.local*", "https://*.lan*", "https://*.home*", "https://*.internal*"]) {
+        assert.equal(rules.find((rule) => rule.resource === resource), undefined, `suffix rule should be removed: ${resource}`)
+      }
       const asks = rules.filter((rule) => rule.action === "webfetch" && rule.effect === "ask").map((rule) => rule.resource)
       assert.deepEqual(asks, ["https://*"])
     }
-    console.log("PASS web-fetch guard blocks local/private targets (IPv4, IPv6, NAT64, 6to4), gates searches, wraps fetched pages and honours Full freedom")
+    // Boring regression guard: ordinary popular websites must always be allowed or asked, never denied.
+    const globRegex = (pattern) => new RegExp("^" + pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$")
+    const popularSites = [
+      "https://www.google.com/", "https://www.youtube.com/", "https://www.facebook.com/", "https://www.amazon.com/",
+      "https://www.microsoft.com/", "https://www.apple.com/", "https://www.netflix.com/", "https://www.reddit.com/",
+      "https://www.wikipedia.org/", "https://www.github.com/", "https://www.homedepot.com/", "https://www.landrover.com/",
+      "https://www.lancome.com/", "https://www.cloudflare.com/", "https://www.nytimes.com/", "https://www.paypal.com/",
+      "https://www.ebay.com/", "https://www.linkedin.com/", "https://www.instagram.com/", "https://www.walmart.com/",
+    ]
+    writeLevel("ask")
+    for (const site of popularSites) {
+      assert.equal(await guard.blockedWebfetchReason(site), "", `popular site should not be blocked: ${site}`)
+      for (const rules of [levels, askLevel]) {
+        for (const rule of rules) {
+          if (rule.action !== "webfetch" || rule.effect !== "deny") continue
+          assert.ok(!globRegex(rule.resource).test(site), `${site} should not match deny rule ${rule.resource}`)
+        }
+      }
+    }
+    console.log("PASS web-fetch guard blocks local/private targets (IPv4, IPv6, NAT64, 6to4), gates searches, wraps fetched pages, honours Full freedom and never blocks 20 popular websites")
   } finally {
     if (previous.config === undefined) delete process.env.XDG_CONFIG_HOME
     else process.env.XDG_CONFIG_HOME = previous.config

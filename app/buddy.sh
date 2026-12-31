@@ -268,5 +268,10 @@ set +e
 "$opencode" "${args[@]}"
 buddy_code=$?
 set -e
+# Ctrl+C closes buddy, but keep a second press from killing the post-close cleanup.
+trap '' INT
+stty -isig 2>/dev/null || :
 "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" retention after >/dev/null 2>&1 || :
+stty isig 2>/dev/null || :
+trap - INT
 exit "$buddy_code"

@@ -51,6 +51,17 @@ class FakeOpencode
             string escapedName = name.Replace("\\", "\\\\").Replace("\"", "\\\"");
             if (method == "GET" && path == "/api/experimental/automation")
             {
+                if (Environment.GetEnvironmentVariable("BUDDY_TEST_AUTOMATIONS_FAIL") == "1")
+                {
+                    Console.Error.WriteLine("Automation list failed");
+                    return 1;
+                }
+                string automationsFile = Environment.GetEnvironmentVariable("BUDDY_TEST_AUTOMATIONS");
+                if (automationsFile != null && File.Exists(automationsFile))
+                {
+                    Console.Write(File.ReadAllText(automationsFile));
+                    return 0;
+                }
                 Console.WriteLine("{\"data\":[]}");
                 return 0;
             }

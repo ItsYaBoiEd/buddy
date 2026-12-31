@@ -451,7 +451,7 @@ try {
     }
     $orderedStyleNames = @(Install-BuddyCommandFiles -ConfigDir $configDir -AppDir $PSScriptRoot)
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10))) -Private
-    Set-BuddyPhoneAutostart $root $phoneAutostart
+    $null = Set-BuddyPhoneAutostart $root $phoneAutostart
     if (-not $SwitchOnly) { Invoke-PhoneSetup }
     if (-not $NonInteractive) {
         if ($SwitchOnly) {

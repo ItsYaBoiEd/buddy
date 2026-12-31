@@ -220,6 +220,23 @@ function Get-BuddyScheduleList([string]$Root) {
     return @($parsed.data)
 }
 
+function Get-BuddyCheckInSessionIds([string]$Root) {
+    $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    try {
+        foreach ($item in @(Get-BuddyScheduleList $Root)) {
+            if ($null -eq $item) { continue }
+            foreach ($property in 'sessionID', 'sessionId', 'session_id') {
+                $entry = $item.PSObject.Properties[$property]
+                if ($entry -and $entry.Value) { [void]$ids.Add([string]$entry.Value) }
+            }
+        }
+        return @{ Ok = $true; Ids = @($ids) }
+    } catch {
+        Write-BuddyCatch -Context 'reading scheduled check-ins before clearing chats' -ErrorRecord $_ -Root $Root
+        return @{ Ok = $false; Ids = @() }
+    }
+}
+
 function Format-BuddyScheduleTime($Milliseconds) {
     if ($null -eq $Milliseconds -or [string]$Milliseconds -eq '') { return '' }
     try {
@@ -282,7 +299,13 @@ function Confirm-BuddyCheckInStartup([string]$Root) {
     }
     $settings['phoneAutostart'] = $true
     Save-BuddySettings $Root $settings
-    Set-BuddyPhoneAutostart $Root $true
+    $started = Set-BuddyPhoneAutostart $Root $true
+    if (-not $started) {
+        $settings['phoneAutostart'] = $false
+        Save-BuddySettings $Root $settings
+        Write-Host 'Start at login could not be turned on. Scheduled check-ins run while buddy is open; fix the error above, or run buddy --phone start, then try again.'
+        return
+    }
     Write-Host 'Start at login is on. Scheduled check-ins will keep running after a restart.'
 }
 
