@@ -27,6 +27,12 @@ for %%D in ("%XDG_CONFIG_HOME%\opencode" "%XDG_DATA_HOME%" "%XDG_CACHE_HOME%" "%
     if not exist "%%~D\." mkdir "%%~D" || exit /b 1
 )
 
+if /i "%~1"=="--hub" goto hub
+if /i "%~1"=="hub" goto hub
+if /i "%~1"=="--menu" goto menu
+if /i "%~1"=="menu" goto menu
+if /i "%~1"=="--schedule" goto schedule
+if /i "%~1"=="schedule" goto schedule
 if /i "%~1"=="--phone" goto phone
 if /i "%~1"=="--privacy" goto privacy
 if /i "%~1"=="--clear-chats" goto clearchats
@@ -57,6 +63,15 @@ set "PWD=%BUDDY_HOME%\work"
 exit /b %errorlevel%
 :phone
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0phone.ps1" %2
+exit /b %errorlevel%
+:hub
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" hub
+exit /b %errorlevel%
+:menu
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" menu
+exit /b %errorlevel%
+:schedule
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" schedule %2 %3
 exit /b %errorlevel%
 :privacy
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0privacy.ps1" show
@@ -109,6 +124,9 @@ exit /b %errorlevel%
 :help
 echo buddy commands:
 echo   buddy                  open buddy (first run starts setup)
+echo   buddy hub              open the full-screen arrow-key terminal dashboard
+echo   buddy menu             open the friendly numbered menu
+echo   buddy --schedule       set up scheduled check-ins (list, add, run, remove)
 echo   buddy --phone          pair a phone or get a new one-time QR and link
 echo   buddy --phone start    start the background service without a new link
 echo   buddy --phone off      turn phone access off

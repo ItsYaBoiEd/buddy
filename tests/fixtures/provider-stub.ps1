@@ -44,7 +44,9 @@ while ($true) {
         $status = 200
         $type = 'application/json'
         $retryHeader = ''
-        if (-not $valid) {
+        if ($method -ceq 'POST' -and $path -ceq '/api/v1/auth/keys') {
+            $content = ConvertTo-Json @{ key = $ValidKey } -Compress
+        } elseif (-not $valid) {
             $status = 401
             $content = '{"error":{"message":"The supplied key is invalid."}}'
         } elseif ($method -ceq 'GET' -and $path.EndsWith('/models')) {

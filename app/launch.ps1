@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$root = if ($env:BUDDY_HOME) { [IO.Path]::GetFullPath($env:BUDDY_HOME).TrimEnd('\', '/') } else { [IO.Path]::Combine($env:LOCALAPPDATA, 'buddy') }
+$root = if ($env:BUDDY_HOME) { [IO.Path]::GetFullPath($env:BUDDY_HOME).TrimEnd('\', '/') } elseif ($IsLinux -or $IsMacOS) { [IO.Path]::Combine($env:HOME, '.local', 'share', 'buddy') } else { [IO.Path]::Combine($env:LOCALAPPDATA, 'buddy') }
 $configDir = [IO.Path]::Combine($root, 'home', 'config', 'opencode')
 $exe = [IO.Path]::Combine($root, 'runtime', 'opencode.exe')
 $work = [IO.Path]::Combine($root, 'work')

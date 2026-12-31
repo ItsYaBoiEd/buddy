@@ -1,0 +1,241 @@
+# Scheduled check-ins powered by OpenCode automations.
+
+function Invoke-BuddyOpenCodeApi([string]$Root, [string]$Method, [string]$Path, $Body = $null) {
+    $exe = Get-BuddyRuntimeExe $Root
+    if (-not [IO.File]::Exists($exe)) { throw 'buddy runtime is missing. Run the install line again.' }
+    $arguments = @('api', $Method, $Path)
+    if ($null -ne $Body) { $arguments += @('-d', ($Body | ConvertTo-Json -Depth 10 -Compress)) }
+    $output = & $exe @arguments 2>&1
+    $code = $LASTEXITCODE
+    $text = (($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine).Trim()
+    if ($code -ne 0) {
+        $detail = $text
+        try {
+            $parsedError = ConvertFrom-Json -InputObject ($text -split "`n" | Select-Object -First 1)
+            if ($parsedError.message) { $detail = [string]$parsedError.message }
+            elseif ($parsedError._tag) { $detail = [string]$parsedError.message }
+        } catch { Write-BuddyCatch -Context 'parsing an automation API error' -ErrorRecord $_ -Level 'DEBUG' }
+        throw $detail
+    }
+    return $text
+}
+
+function Start-BuddyAutomationService([string]$Root) {
+    $exe = Get-BuddyRuntimeExe $Root
+    if (-not [IO.File]::Exists($exe)) { throw 'buddy runtime is missing.' }
+    # Redirect to a file so a detached service never keeps a caller's output pipe open.
+    $logDir = [IO.Path]::Combine($Root, 'home', 'logs')
+    if (-not [IO.Directory]::Exists($logDir)) { $null = [IO.Directory]::CreateDirectory($logDir) }
+    $logFile = [IO.Path]::Combine($logDir, 'schedule-service.log')
+    & $exe service start *> $logFile
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { throw 'Could not start the buddy background service.' }
+    Write-BuddyLog 'background service ready for scheduled check-ins' 'INFO' $Root
+}
+
+function ConvertTo-BuddyClockTime([string]$Text) {
+    $match = [regex]::Match(([string]$Text).Trim(), '^([0-9]{1,2}):([0-9]{2})$')
+    if (-not $match.Success) { throw 'Use a 24-hour time like 08:00 or 18:30.' }
+    $hour = [int]$match.Groups[1].Value
+    $minute = [int]$match.Groups[2].Value
+    if ($hour -lt 0 -or $hour -gt 23 -or $minute -lt 0 -or $minute -gt 59) { throw 'Use a time between 00:00 and 23:59.' }
+    return @{ Hour = $hour; Minute = $minute }
+}
+
+function ConvertTo-BuddyScheduleTrigger([int]$Choice, [string]$Detail = '') {
+    switch ($Choice) {
+        1 { return @{ type = 'cron'; cron = '0 8 * * *' } }
+        2 { $t = ConvertTo-BuddyClockTime $Detail; return @{ type = 'cron'; cron = "$($t.Minute) $($t.Hour) * * *" } }
+        3 { $t = ConvertTo-BuddyClockTime $Detail; return @{ type = 'cron'; cron = "$($t.Minute) $($t.Hour) * * 1-5" } }
+        4 {
+            $duration = ([string]$Detail).Trim() -replace '^(?i)every\s+', ''
+            if (-not $duration) { throw 'Enter a duration such as 2 hours.' }
+            return @{ type = 'every'; every = $duration }
+        }
+        5 {
+            $when = ([string]$Detail).Trim()
+            if ($when -notmatch '^(?i)in\s') { $when = "in $when" }
+            return @{ type = 'at'; at = $when }
+        }
+        6 {
+            $cron = ([string]$Detail).Trim()
+            if ($cron -notmatch '^\S+\s+\S+\s+\S+\s+\S+\s+\S+$') { throw 'Enter a 5-part cron such as 0 9 * * 1-5.' }
+            return @{ type = 'cron'; cron = $cron }
+        }
+        default { throw 'Unknown schedule choice.' }
+    }
+}
+
+function Get-BuddyScheduleList([string]$Root) {
+    $json = Invoke-BuddyOpenCodeApi $Root 'GET' '/api/experimental/automation'
+    $parsed = ConvertFrom-Json -InputObject $json
+    if ($null -eq $parsed -or $null -eq $parsed.data) { return @() }
+    return @($parsed.data)
+}
+
+function Format-BuddyScheduleTime($Milliseconds) {
+    if ($null -eq $Milliseconds -or [string]$Milliseconds -eq '') { return '' }
+    try {
+        return [DateTimeOffset]::FromUnixTimeMilliseconds([long]$Milliseconds).ToLocalTime().ToString('ddd d MMM HH:mm')
+    } catch {
+        Write-BuddyCatch -Context 'formatting a scheduled time' -ErrorRecord $_ -Level 'DEBUG'
+        return ''
+    }
+}
+
+function Show-BuddyScheduleList([string]$Root) {
+    try {
+        Start-BuddyAutomationService $Root
+        $items = @(Get-BuddyScheduleList $Root)
+    } catch {
+        Write-Host "Could not read scheduled check-ins: $($_.Exception.Message)"
+        return
+    }
+    if ($items.Count -eq 0) {
+        Write-Host 'No scheduled check-ins yet. Add one with buddy --schedule (or from buddy menu).'
+        return
+    }
+    Write-Host 'Scheduled check-ins:'
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $item = $items[$i]
+        $when = Format-BuddyScheduleTime $item.nextDueAt
+        $trigger = $item.trigger
+        $whenText = if ($trigger.type -eq 'cron') { "cron $($trigger.cron)" }
+            elseif ($trigger.type -eq 'every') { "every $($trigger.every)" }
+            elseif ($trigger.type -eq 'at') { "once at $($trigger.at)" }
+            else { [string]$trigger.type }
+        Write-Host ("{0}. {1} [{2}] {3}{4}" -f ($i + 1), $item.name, $item.status, $whenText, $(if ($when) { " (next: $when)" } else { '' }))
+    }
+}
+
+function Select-BuddySchedule([string]$Root, [string]$Prompt = 'Which number?') {
+    $items = @(Get-BuddyScheduleList $Root)
+    if ($items.Count -eq 0) { Write-Host 'No scheduled check-ins yet.'; return $null }
+    Show-BuddyScheduleList $Root
+    $answer = Read-Host $Prompt
+    $number = 0
+    if (-not [int]::TryParse($answer.Trim(), [ref]$number) -or $number -lt 1 -or $number -gt $items.Count) {
+        Write-Host 'Pick one of the numbers shown.'
+        return $null
+    }
+    return $items[$number - 1]
+}
+
+function Add-BuddyScheduledCheckIn([string]$Root) {
+    Write-Host 'What should buddy check or do? For example: check these three sites and tell me what changed.'
+    $task = (Read-Host 'Task').Trim()
+    if (-not $task) { Write-Host 'Nothing added.'; return }
+    Write-Host 'When should it run?'
+    Write-Host '1 Every morning at 8:00 (default)'
+    Write-Host '2 Every day at a time you type (e.g. 18:30)'
+    Write-Host '3 Weekdays (Mon-Fri) at a time you type (e.g. 09:00)'
+    Write-Host '4 Every few hours (e.g. every 2 hours)'
+    Write-Host '5 Once later (e.g. in 30 minutes)'
+    Write-Host '6 Custom cron (e.g. 0 9 * * 1-5)'
+    $choiceText = (Read-Host 'Choice [1]').Trim()
+    if (-not $choiceText) { $choiceText = '1' }
+    $choice = 0
+    if (-not [int]::TryParse($choiceText, [ref]$choice) -or $choice -lt 1 -or $choice -gt 6) {
+        Write-Host 'Pick a number from 1 to 6.'
+        return
+    }
+    $detail = ''
+    if ($choice -in 2, 3) { $detail = (Read-Host 'Time (HH:mm)').Trim() }
+    elseif ($choice -eq 4) { $detail = (Read-Host 'Every how long? (e.g. 2 hours)').Trim() }
+    elseif ($choice -eq 5) { $detail = (Read-Host 'How soon? (e.g. 30 minutes)').Trim() }
+    elseif ($choice -eq 6) { $detail = (Read-Host 'Cron schedule').Trim() }
+    try {
+        $trigger = ConvertTo-BuddyScheduleTrigger $choice $detail
+        $settings = Read-BuddySettings $Root
+        $level = if ($settings.Contains('level') -and $settings.level) { [string]$settings.level } else { 'ask' }
+        if ($level -ne 'full') {
+            Write-Host "Note: you are on the '$level' freedom level. Scheduled runs happen without you there; web pages or searches that need approval may be refused. Full freedom (buddy --setup) lets scheduled checks browse freely."
+        }
+        Start-BuddyAutomationService $Root
+        $work = [IO.Path]::Combine($Root, 'work')
+        $name = if ($task.Length -gt 48) { $task.Substring(0, 48).Trim() + '...' } else { $task }
+        $sessionJson = Invoke-BuddyOpenCodeApi $Root 'POST' '/api/session' @{ title = "Scheduled: $name"; directory = $work }
+        $session = (ConvertFrom-Json -InputObject $sessionJson).data
+        $sessionId = [string]$session.id
+        if (-not $sessionId) { throw 'OpenCode did not create a chat for the schedule.' }
+        $promptText = "This is a scheduled check-in run by buddy.`nTask: $task`nDo the task now and reply with a short, clear result for the user. If something changed, say what changed and include any links you used."
+        $payload = @{
+            name = $name
+            sessionID = $sessionId
+            directory = $work
+            trigger = $trigger
+            action = @{ type = 'prompt'; prompt = $promptText }
+        }
+        $createdJson = Invoke-BuddyOpenCodeApi $Root 'POST' '/api/experimental/automation' $payload
+        $created = (ConvertFrom-Json -InputObject $createdJson).data
+        $next = Format-BuddyScheduleTime $created.nextDueAt
+        Write-Host "Scheduled check-in added: $($created.name)."
+        if ($next) { Write-Host "Next run: $next." }
+        Write-Host 'Keep Phone buddy running while you are away. The result appears in the scheduled chat; if the OpenCode app is paired to Phone buddy, OpenCode can send a phone notification when that chat needs attention.'
+    } catch {
+        Write-Host "Could not add the scheduled check-in: $($_.Exception.Message)"
+    }
+}
+
+function Invoke-BuddyScheduleMenu([string]$Root, [string]$ConfigDir = '', [string]$AppDir = '', [bool]$ServerSetup = $false) {
+    while ($true) {
+        Write-Host ''
+        Write-Host 'Scheduled check-ins'
+        Write-Host '1 List scheduled check-ins'
+        Write-Host '2 Add a scheduled check-in'
+        Write-Host '3 Run one now'
+        Write-Host '4 Pause or resume one'
+        Write-Host '5 Delete one'
+        Write-Host '6 Back'
+        $choice = (Read-Host 'Choice').Trim()
+        if ($choice -in '', '6', 'b', 'back') { return }
+        try {
+            switch ($choice) {
+                '1' { Show-BuddyScheduleList $Root }
+                '2' { Add-BuddyScheduledCheckIn $Root }
+                '3' {
+                    Start-BuddyAutomationService $Root
+                    $item = Select-BuddySchedule $Root
+                    if ($item) {
+                        $result = Invoke-BuddyOpenCodeApi $Root 'POST' ("/api/experimental/automation/" + $item.id + '/run') @{}
+                        $data = (ConvertFrom-Json -InputObject $result).data
+                        Write-Host "Ran $($data.name): $($data.lastOutcome). $($data.lastOutput)"
+                    }
+                }
+                '4' {
+                    Start-BuddyAutomationService $Root
+                    $item = Select-BuddySchedule $Root
+                    if ($item) {
+                        $action = if ($item.status -eq 'paused') { 'resume' } else { 'pause' }
+                        $result = Invoke-BuddyOpenCodeApi $Root 'POST' ("/api/experimental/automation/" + $item.id + '/' + $action) @{}
+                        $data = (ConvertFrom-Json -InputObject $result).data
+                        Write-Host "Scheduled check-in is now $($data.status)."
+                    }
+                }
+                '5' {
+                    Start-BuddyAutomationService $Root
+                    $item = Select-BuddySchedule $Root
+                    if ($item) {
+                        $confirm = (Read-Host "Delete '$($item.name)'? (y/N)").Trim()
+                        if ($confirm -match '^(?i)y(es)?$') {
+                            $null = Invoke-BuddyOpenCodeApi $Root 'DELETE' ("/api/experimental/automation/" + $item.id)
+                            Write-Host 'Deleted the scheduled check-in.'
+                        } else { Write-Host 'Nothing was deleted.' }
+                    }
+                }
+                default { Write-Host 'Pick a number from 1 to 6.' }
+            }
+        } catch {
+            Write-Host "Could not do that: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Invoke-BuddyScheduleAction {
+    param([string]$Root = '', [string]$ConfigDir = '', [string]$AppDir = '', [string]$Extra = '', [string]$Confirm = '', [bool]$ServerSetup = $false)
+    switch (([string]$Extra).ToLowerInvariant()) {
+        'list' { Show-BuddyScheduleList $Root; return 0 }
+        'add' { Add-BuddyScheduledCheckIn $Root; return 0 }
+        default { Invoke-BuddyScheduleMenu -Root $Root -ConfigDir $ConfigDir -AppDir $AppDir -ServerSetup $ServerSetup; return 0 }
+    }
+}

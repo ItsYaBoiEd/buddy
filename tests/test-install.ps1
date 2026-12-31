@@ -12,7 +12,9 @@ $hostExe = (Get-Process -Id $PID).Path
 $x64 = 'opencode-windows-x64-baseline.zip'
 $arm = 'opencode-windows-arm64.zip'
 $linuxAssets = @('opencode-linux-x64-baseline.tar.gz', 'opencode-linux-arm64.tar.gz',
-    'powershell-7.7.0-linux-x64.tar.gz', 'powershell-7.7.0-linux-arm64.tar.gz')
+    'opencode-darwin-arm64.zip', 'opencode-darwin-x64-baseline.zip',
+    'powershell-7.7.0-linux-x64.tar.gz', 'powershell-7.7.0-linux-arm64.tar.gz',
+    'powershell-7.7.0-osx-arm64.tar.gz', 'powershell-7.7.0-osx-x64.tar.gz')
 $bundle = 'buddy-1.0.0.zip'
 $marker = Join-Path $root 'launch-marker.txt'
 $variables = @('TEMP', 'TMP', 'BUDDY_HOME', 'BUDDY_RELEASE_BASE', 'BUDDY_TEST_SHORTCUT_DIR',
@@ -81,6 +83,7 @@ function Check-Links {
     foreach ($place in 'Desktop', 'Programs') {
         foreach ($item in @(
             @{ Name = 'buddy.lnk'; Arguments = ''; Description = 'Open buddy' },
+            @{ Name = 'buddy hub.lnk'; Arguments = 'hub'; Description = 'Open buddy hub setup menu' },
             @{ Name = 'Phone buddy.lnk'; Arguments = '--phone'; Description = 'Click me anytime you want a new phone link' }
         )) {
             $file = Join-Path $env:BUDDY_TEST_SHORTCUT_DIR "$place\$($item.Name)"
@@ -137,7 +140,7 @@ try {
     $sessionCheck = $launcherText.IndexOf('"$opencode" session list >')
     Assert ($setup -ge 0 -and $launchStop -gt $setup -and $sessionCheck -gt $launchStop) 'Linux launch must stop buddy after optional setup and before checking sessions.'
     Assert (!$launcherText.Contains('--standalone')) 'Linux launch must use the shared background service so the phone stays connected.'
-    $selector = '-u "$(id -u)" -f -- "$process_pattern"'
+    $selector = '-u "$(id -u)" -f "$process_pattern"'
     Assert ($stop.Contains('process_pattern="(^|[[:space:]])${pattern}([[:space:]]|$)"') -and
         $stop.Contains("if pgrep $selector")) 'Linux stop must check this user and runtime path.'
     Assert ($stop.Contains("pkill -TERM $selector") -and $stop.Contains("pkill -KILL $selector")) 'Linux stop must scope both signals to the same user and runtime path.'

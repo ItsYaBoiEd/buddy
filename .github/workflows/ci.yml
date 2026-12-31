@@ -22,6 +22,16 @@ jobs:
       - name: Public export tests
         run: if [ -f tools/test_public_export.py ]; then python -m unittest discover -s tools -p test_public_export.py; fi
 
+  macos-tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bash 3.2 and macOS installer tests
+        shell: bash
+        run: /bin/bash tests/test-mac.sh
+      - name: macOS credential platform check
+        run: pwsh -NoProfile -NonInteractive -Command ". ./app/secrets.ps1; if (Test-BuddyDpapi) { throw 'macOS should use key files, not Windows Credential Manager' }; Write-Host 'PASS macOS uses key files'"
+
   windows-tests:
     runs-on: windows-latest
     steps:

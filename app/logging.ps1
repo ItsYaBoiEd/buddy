@@ -6,7 +6,7 @@ function Get-BuddyLogFile([string]$Root = '') {
     if ($env:BUDDY_LOG_PATH) { return $env:BUDDY_LOG_PATH }
     if (-not $Root) {
         if ($env:BUDDY_HOME) { $Root = $env:BUDDY_HOME }
-        elseif ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1') {
+        elseif ($IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1') {
             $base = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { [IO.Path]::Combine($env:HOME, '.local', 'share') }
             $Root = [IO.Path]::Combine($base, 'buddy')
         } elseif ($env:LOCALAPPDATA) {

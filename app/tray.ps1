@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'chatstore.ps1')
 $root = Get-BuddyRoot
-$serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+$serverSetup = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
 $actionName = ([string]$Action).ToLowerInvariant()
 
 function Stop-BuddyTrayProcesses([string]$Root) {

@@ -9,10 +9,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+$serverSetup = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
 . (Join-Path $PSScriptRoot 'secrets.ps1')
 . (Join-Path $PSScriptRoot 'chatstore.ps1')
 . (Join-Path $PSScriptRoot 'privacy-actions.ps1')
+. (Join-Path $PSScriptRoot 'schedule.ps1')
+. (Join-Path $PSScriptRoot 'menu.ps1')
+. (Join-Path $PSScriptRoot 'hub.ps1')
 $root = Get-BuddyRoot
 $configDir = Initialize-BuddyRuntimeEnv $root
 Import-BuddySecretsEnv $configDir
@@ -85,9 +88,12 @@ function Show-PrivacySummary {
     Write-Host "Fresh-chat handoff: $((Get-BuddyHandoffLabel $root).Text)"
     Write-Host ''
     Write-Host 'Other commands:'
+    Write-Host '  buddy hub                        open the full-screen arrow-key terminal dashboard'
+    Write-Host '  buddy menu                       open the numbered menu for everything below'
     Write-Host '  buddy --status                   plain-English check of limits, key and phone connection'
     Write-Host '  buddy --style <name>             change the default buddy style (writer, coder, research, learn, everyday)'
     Write-Host '  buddy --compact [80%|12000t|off] control auto-compaction and fresh-chat handoff'
+    Write-Host '  buddy --schedule                 set up scheduled check-ins (e.g. every morning at 8)'
     Write-Host '  buddy --models [n]               show personality cards and switch provider/model'
     Write-Host '  buddy --examples                 starter prompts for what you want help with'
     Write-Host '  buddy --simple [on|off]          shorter, everyday, step-by-step answers'
@@ -159,6 +165,9 @@ switch ($actionName) {
     'compact' { exit (Invoke-BuddyCompactAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot -Extra $Extra -Confirm $Confirm) }
     'upgrade' { exit (Invoke-BuddyUpgradeAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot) }
     'version' { exit (Invoke-BuddyVersionAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot) }
+    'menu' { exit (Invoke-BuddyMenuAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot -ServerSetup $serverSetup) }
+    'hub' { exit (Invoke-BuddyHubAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot -ServerSetup $serverSetup) }
+    'schedule' { exit (Invoke-BuddyScheduleAction -Root $root -ConfigDir $configDir -AppDir $PSScriptRoot -Extra $Extra -Confirm $Confirm -ServerSetup $serverSetup) }
     'settings' {
         while ($true) {
             $settings = Read-BuddySettings $root
@@ -194,7 +203,7 @@ switch ($actionName) {
         }
     }
     default {
-        Write-Host 'Use: buddy --privacy | --status | --style <name> | --compact [on|off|80%|12000t|handoff N] | --models | --examples | --simple [on|off] | --remember "note" | --forget [n|all] | --clear-chats [days|yes] | --export-chats | --settings | --upgrade | --version'
+        Write-Host 'Use: buddy menu | buddy --schedule | buddy --privacy | --status | --style <name> | --compact [on|off|80%|12000t|handoff N] | --models | --examples | --simple [on|off] | --remember "note" | --forget [n|all] | --clear-chats [days|yes] | --export-chats | --settings | --upgrade | --version'
         exit 1
     }
 }

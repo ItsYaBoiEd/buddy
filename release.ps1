@@ -18,8 +18,12 @@ $assets = [ordered]@{
     'opencode-windows-arm64.zip'        = '17c6f93af9dd402948c441166b5232798a647de3790594bb918ce1ee889de04f'
     'opencode-linux-x64-baseline.tar.gz' = '51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff'
     'opencode-linux-arm64.tar.gz'        = 'd9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e'
+    'opencode-darwin-arm64.zip'          = '97077ee772f5ec5f6a5ab9c8365b1022c3fe83368f4aec83d38eb544dfb3400e'
+    'opencode-darwin-x64-baseline.zip'   = 'c57a442a1ccc2a3e0a5c841710bbf056c2a1ded2478736a275b557cc71e29a9b'
     'powershell-7.7.0-linux-x64.tar.gz'  = 'c89d9c682d2c403dfe726f3df948e359675235a5bd6fab535776de69729ca0cb'
     'powershell-7.7.0-linux-arm64.tar.gz' = 'e59c89776eaa59790d44b3edd14277435225ab08b6e7603763101b89de83d935'
+    'powershell-7.7.0-osx-arm64.tar.gz'  = '76449f078f30193fce9cdf6610b77fda14f4224cafcbdf230245ec0dab9ef10d'
+    'powershell-7.7.0-osx-x64.tar.gz'    = '61906bf8f407ef5cc263874c904c551d69fbb61d42dbd8f848a461ec47bf68b5'
 }
 
 function Test-ArchiveContents($zipPath, $denylist) {

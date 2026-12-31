@@ -6,7 +6,7 @@
 function Get-BuddyRoot([string]$Root) {
     if ($Root) { return [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') }
     if ($env:BUDDY_HOME) { return [IO.Path]::GetFullPath($env:BUDDY_HOME).TrimEnd('\', '/') }
-    $server = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+    $server = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
     if ($server) {
         $dataDir = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { [IO.Path]::Combine($env:HOME, '.local', 'share') }
         return [IO.Path]::Combine($dataDir, 'buddy')
@@ -15,7 +15,7 @@ function Get-BuddyRoot([string]$Root) {
 }
 
 function Initialize-BuddyRuntimeEnv([string]$Root) {
-    $server = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+    $server = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
     $homeDir = [IO.Path]::Combine($Root, 'home')
     $configDir = [IO.Path]::Combine($homeDir, 'config', 'opencode')
     # Helper commands must not inherit the user's own OpenCode environment.
@@ -84,7 +84,7 @@ function Get-BuddyRetentionLabel([string]$Value) {
 }
 
 function Get-BuddyRuntimeExe([string]$Root) {
-    $server = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+    $server = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
     return [IO.Path]::Combine($Root, 'runtime', $(if ($server) { 'opencode' } else { 'opencode.exe' }))
 }
 
@@ -218,7 +218,7 @@ function Invoke-BuddyRetention([string]$Root, [string]$Stage) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.15.4'
+    return '0.16.0'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {
@@ -272,7 +272,7 @@ function Get-BuddyUpdateNotice([string]$Root) {
 }
 
 function Set-BuddyTrayAutostart([string]$Root, [bool]$Enabled) {
-    if ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1') { return }
+    if ($IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1') { return }
     $startup = $env:BUDDY_TEST_STARTUP_DIR
     if (-not $startup) { $startup = [Environment]::GetFolderPath('Startup') }
     if (-not $startup) { return }
@@ -292,7 +292,7 @@ function Set-BuddyTrayAutostart([string]$Root, [bool]$Enabled) {
 }
 
 function Set-BuddyPhoneAutostart([string]$Root, [bool]$Enabled) {
-    if ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1') { return }
+    if ($IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1') { return }
     $startup = $env:BUDDY_TEST_STARTUP_DIR
     if (-not $startup) { $startup = [Environment]::GetFolderPath('Startup') }
     if (-not $startup) { return }

@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+$serverSetup = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
 $root = if ($env:BUDDY_HOME) {
     $env:BUDDY_HOME
 } elseif ($serverSetup) {
@@ -40,6 +40,7 @@ $invalidSearchKey = "That doesn't look like a Keenable key (they start with keen
 . (Join-Path $PSScriptRoot 'secrets.ps1')
 . (Join-Path $PSScriptRoot 'chatstore.ps1')
 . (Join-Path $PSScriptRoot 'setup-lib.ps1')
+. (Join-Path $PSScriptRoot 'openrouter.ps1')
 
 try {
     if ([Net.ServicePointManager]::SecurityProtocol -ne [Net.SecurityProtocolType]::SystemDefault) {
@@ -244,8 +245,14 @@ try {
             $next = 'keyAndModel'
         }
         if ($next -in 'keyAndModel', 'key') {
-            $apiKey = Read-Key $apiKey
-            if ($next -eq 'keyAndModel') { $next = 'model' }
+            if (-not $NonInteractive -and -not $apiKey -and $BaseUrl -match '(?i)openrouter\.ai') {
+                $apiKey = Invoke-BuddyOpenRouterSignIn
+                if ($apiKey) { $next = if ($next -eq 'keyAndModel') { 'model' } else { 'keyDone' } }
+            }
+            if ($next -in 'keyAndModel', 'key') {
+                $apiKey = Read-Key $apiKey
+                if ($next -eq 'keyAndModel') { $next = 'model' }
+            }
         }
         if ($next -eq 'model') { $Model = Read-Value 'Model name' $Model }
 

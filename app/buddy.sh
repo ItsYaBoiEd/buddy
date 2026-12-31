@@ -1,15 +1,40 @@
 #!/usr/bin/env bash
 set -e
 
-root=$(realpath -m -- "${BUDDY_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/buddy}")
+buddy_os=$(uname -s)
+is_macos() { [[ $buddy_os == Darwin ]]; }
+
+realpath_m() {
+    local target=$1 out='' part oldifs
+    case $target in
+        /*) ;;
+        *) target="$PWD/$target" ;;
+    esac
+    oldifs=$IFS
+    IFS='/'
+    set -f
+    for part in $target; do
+        case $part in
+            ''|.) ;;
+            ..) if [[ -n $out ]]; then out=${out%/*}; fi ;;
+            *) out="$out/$part" ;;
+        esac
+    done
+    set +f
+    IFS=$oldifs
+    printf '%s\n' "${out:-/}"
+}
+
+root=$(realpath_m "${BUDDY_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/buddy}")
 export BUDDY_HOME="$root" BUDDY_ACTIVE=1
 
 update_bashrc() (
     mode=$1
-    rc=$(realpath -m -- "$HOME/.bashrc")
+    if is_macos; then exit 0; fi
+    rc=$(realpath_m "$HOME/.bashrc")
     [[ -e $rc || $mode != remove ]] || exit 0
-    temp=$(mktemp -- "${rc}.buddy.XXXXXXXX")
-    trap 'rm -f -- "$temp"' EXIT
+    temp=$(mktemp "${rc}.buddy.XXXXXXXX")
+    trap 'rm -f "$temp"' EXIT
     if [[ -e $rc ]]; then
         # Refuse incomplete or nested markers before replacing anyone's shell settings.
         awk '
@@ -35,10 +60,13 @@ BUDDY_SSH
         echo '# <<< buddy <<<' >> "$temp"
     fi
     if [[ -e $rc ]]; then
-        cmp -s -- "$temp" "$rc" && exit 0
-        chmod --reference="$rc" -- "$temp"
+        cmp -s "$temp" "$rc" && exit 0
+        mode_bits=$(stat -f '%Lp' "$rc" 2>/dev/null || stat -c '%a' "$rc")
+        chmod "$mode_bits" "$temp"
+    else
+        chmod 644 "$temp" 2>/dev/null || :
     fi
-    mv -fT -- "$temp" "$rc"
+    mv -f "$temp" "$rc"
 )
 
 stop_buddy() {
@@ -50,7 +78,7 @@ stop_buddy() {
     pattern=$(printf '%s' "$target" | sed 's/[][\.^$*+?(){}|\\]/\\&/g')
     process_pattern="(^|[[:space:]])${pattern}([[:space:]]|$)"
     for ((waited=0; ; waited++)); do
-        if pgrep -u "$(id -u)" -f -- "$process_pattern" >/dev/null; then
+        if pgrep -u "$(id -u)" -f "$process_pattern" >/dev/null; then
             case $waited in
                 0)
                     if [[ $mode == uninstall ]]; then
@@ -58,9 +86,9 @@ stop_buddy() {
                     else
                         echo 'buddy was still open from an earlier connection. Closing that one so this one carries on.'
                     fi
-                    pkill -TERM -u "$(id -u)" -f -- "$process_pattern" || [[ $? == 1 ]] ;;
+                    pkill -TERM -u "$(id -u)" -f "$process_pattern" || [[ $? == 1 ]] ;;
                 10)
-                    pkill -KILL -u "$(id -u)" -f -- "$process_pattern" || [[ $? == 1 ]] ;;
+                    pkill -KILL -u "$(id -u)" -f "$process_pattern" || [[ $? == 1 ]] ;;
                 15)
                     if [[ $mode == uninstall ]]; then
                         echo "Couldn't close buddy. Restart the server, then run buddy --uninstall again." >&2
@@ -78,6 +106,25 @@ stop_buddy() {
 }
 
 case ${1:-} in
+    hub|--hub)
+        if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/privacy.ps1 || ! -f $root/runtime/opencode ]]; then
+            echo "buddy isn't installed properly: run the install line again." >&2
+            exit 1
+        fi
+        exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" hub ;;
+    menu|--menu)
+        if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/privacy.ps1 || ! -f $root/runtime/opencode ]]; then
+            echo "buddy isn't installed properly: run the install line again." >&2
+            exit 1
+        fi
+        exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" menu ;;
+    --schedule|schedule)
+        if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/privacy.ps1 || ! -f $root/runtime/opencode ]]; then
+            echo "buddy isn't installed properly: run the install line again." >&2
+            exit 1
+        fi
+        shift
+        exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" schedule "$@" ;;
     --phone)
         if [[ ! -x $root/pwsh/pwsh || ! -f $root/app/phone.ps1 || ! -f $root/runtime/opencode ]]; then
             echo "buddy isn't installed properly: run the install line again." >&2
@@ -110,14 +157,17 @@ case ${1:-} in
         shift
         exec "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" "$mapped" "$@" ;;
     --tray)
-        echo 'buddy --tray is for Windows only. On Linux use buddy --phone to manage phone access.' >&2
+        echo 'buddy --tray is for Windows only. On Linux and macOS use buddy --phone to manage phone access.' >&2
         exit 1 ;;
     --help|-h)
         echo 'buddy commands:'
         echo '  buddy                  open buddy (first run starts setup)'
+        echo '  buddy hub              open the full-screen arrow-key terminal dashboard'
+        echo '  buddy menu             open the friendly numbered menu'
         echo '  buddy --phone          pair a phone or get a new one-time QR and link'
         echo '  buddy --phone start    start the background service without a new link'
         echo '  buddy --phone off      turn phone access off'
+        echo '  buddy --schedule       set up scheduled check-ins (list, add, run, remove)'
         echo '  buddy --privacy        show what is stored, where, and your history setting'
         echo '  buddy --clear-chats    delete chats now (add days, or yes, to skip the question)'
         echo '  buddy --export-chats   export sanitized chat copies'
@@ -132,7 +182,7 @@ case ${1:-} in
         echo '  buddy --simple [on|off] shorter, everyday, step-by-step answers'
         echo '  buddy --remember "note" save a note buddy keeps in mind on PC and phone'
         echo '  buddy --forget [n|all] remove a saved note'
-        echo '  buddy --upgrade        show the easiest next paid/free option'
+        echo '  buddy --upgrade        show the easiest next free option'
         echo '  buddy --version        show version and check for updates'
         echo '  buddy --help           show this list'
         echo ''
@@ -149,17 +199,18 @@ case ${1:-} in
         read -r answer || exit 0
         [[ $answer == [yY] ]] || exit 0
         # Only remove the installation containing this launcher. Protect HOME and its parents.
+        home_real=$(cd "$HOME" && pwd -P)
         if [[ ! ${BASH_SOURCE[0]} -ef $root/app/buddy.sh || $root == / ||
-              "$(realpath -- "$HOME")/" == "$root/"* ]]; then
+              "$home_real/" == "$root/"* ]]; then
             echo 'Could not identify the buddy install folder.' >&2
             exit 1
         fi
         stop_buddy uninstall
         update_bashrc remove
-        rm -f -- "$HOME/.local/bin/buddy"
-        rm -rf -- "$root" || [[ -e $root ]]
+        rm -f "$HOME/.local/bin/buddy"
+        rm -rf "$root" || [[ -e $root ]]
         if [[ -e $root ]]; then
-            rm -rf -- "$root"
+            rm -rf "$root"
         fi
         echo 'buddy is removed.'
         exit 0 ;;
@@ -178,19 +229,19 @@ export XDG_CONFIG_HOME="$root/home/config" XDG_DATA_HOME="$root/home/data"
 export XDG_CACHE_HOME="$root/home/cache" XDG_STATE_HOME="$root/home/state" TMPDIR="$root/home/tmp"
 export OPENCODE_CONFIG_PROJECT_DISABLE=1 OPENCODE_DISABLE_CLAUDE_CODE=1
 export OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_FREE_MODELS=1
-mkdir -p -- "$XDG_CONFIG_HOME/opencode" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$TMPDIR" "$root/work"
+mkdir -p "$XDG_CONFIG_HOME/opencode" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$TMPDIR" "$root/work"
 
 if [[ ${1:-} == --setup || ! -f $XDG_CONFIG_HOME/opencode/opencode.json ]]; then
     "$root/pwsh/pwsh" -NoProfile -File "$root/app/setup.ps1"
 fi
 stop_buddy launch
-cd -- "$root/work"
+cd "$root/work"
 args=("$root/work")
-sessions=$(mktemp -- "$TMPDIR/buddy-sessions.XXXXXXXX")
-trap 'rm -f -- "$sessions"' EXIT
+sessions=$(mktemp "${TMPDIR:-/tmp}/buddy-sessions.XXXXXXXX")
+trap 'rm -f "$sessions"' EXIT
 if "$opencode" session list > "$sessions" 2>/dev/null && grep -q '^ses_' "$sessions"; then
     args+=(--continue)
 fi
-rm -f -- "$sessions"
+rm -f "$sessions"
 trap - EXIT
 exec "$opencode" "${args[@]}"

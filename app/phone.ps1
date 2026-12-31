@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$serverSetup = $IsLinux -or $env:BUDDY_TEST_LINUX -eq '1'
+$serverSetup = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
 . (Join-Path $PSScriptRoot 'secrets.ps1')
 . (Join-Path $PSScriptRoot 'logging.ps1')
 

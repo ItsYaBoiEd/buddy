@@ -31,17 +31,33 @@ function ConvertTo-CleanKey([string]$Value) {
     return $key
 }
 
+function Open-BuddyBrowser([string]$Url) {
+    if ($env:BUDDY_NO_OPEN_BROWSER -eq '1') { return $false }
+    try {
+        if ($env:OS -eq 'Windows_NT') {
+            Start-Process $Url | Out-Null
+            return $true
+        }
+        $command = if ($IsMacOS -or $env:BUDDY_TEST_MACOS -eq '1') { 'open' } else { 'xdg-open' }
+        if (Get-Command $command -ErrorAction SilentlyContinue) {
+            & $command $Url 2>$null | Out-Null
+            return ($LASTEXITCODE -eq 0)
+        }
+    } catch {
+        Write-BuddyCatch -Context "opening the browser for $Url" -ErrorRecord $_
+    }
+    return $false
+}
+
 function Show-BuddyKeyHelp([string]$KeyPage) {
     if ($env:BUDDY_TEST_NO_WAIT -eq '1' -or -not (Test-BuddyInteractive)) { return }
     if ($KeyPage -and $KeyPage -match '^https?://') {
         Write-Host ''
         Write-Host "How to get a key: open $KeyPage in your browser, sign in or create an account, create an API key, then copy the whole key (not the page address)."
-        if ($env:BUDDY_NO_OPEN_BROWSER -ne '1' -and $env:OS -eq 'Windows_NT') {
-            try {
-                Start-Process $KeyPage | Out-Null
+        if ($env:BUDDY_NO_OPEN_BROWSER -ne '1') {
+            if (Open-BuddyBrowser $KeyPage) {
                 Write-Host 'buddy opened that page in your browser. If it did not open, copy the link above into your browser.'
-            } catch {
-                Write-BuddyCatch -Context "opening the provider key page $KeyPage" -ErrorRecord $_
+            } else {
                 Write-Host 'If your browser did not open, copy the link above into your browser.'
             }
         }
@@ -265,7 +281,7 @@ function Get-LevelText([string]$Path) {
 }
 
 function Save-File([string]$Path, [byte[]]$Bytes, [switch]$Private) {
-    if ($Private -and $IsLinux) {
+    if ($Private -and ($IsLinux -or $IsMacOS)) {
         $mode = [IO.UnixFileMode]'UserRead, UserWrite'
         $options = [IO.FileStreamOptions]@{Mode = 'CreateNew'; Access = 'Write'; UnixCreateMode = $mode}
         $tempPath = Join-Path ([IO.Path]::GetDirectoryName($Path)) ([IO.Path]::GetRandomFileName())

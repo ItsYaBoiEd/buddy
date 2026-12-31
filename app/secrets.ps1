@@ -1,7 +1,7 @@
 . (Join-Path $PSScriptRoot 'logging.ps1')
 
 function Test-BuddyDpapi {
-    return -not ($IsLinux -or $env:BUDDY_TEST_LINUX -eq '1')
+    return -not ($IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1')
 }
 
 function Initialize-BuddyCredentialType {

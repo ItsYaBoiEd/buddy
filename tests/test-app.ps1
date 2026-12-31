@@ -3,6 +3,9 @@ $fixtures = Join-Path $PSScriptRoot 'fixtures'
 $app = Join-Path (Split-Path $PSScriptRoot -Parent) 'app'
 . (Join-Path $app 'secrets.ps1')
 . (Join-Path $app 'chatstore.ps1')
+. (Join-Path $app 'setup-lib.ps1')
+. (Join-Path $app 'openrouter.ps1')
+. (Join-Path $app 'schedule.ps1')
 $scratch = [IO.Path]::GetFullPath((Join-Path $fixtures '.scratch'))
 $temp = Join-Path $scratch ('buddy tests ' + [guid]::NewGuid().ToString('N'))
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -31,7 +34,7 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'openrouter.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'menu.ps1', 'schedule.ps1', 'hub.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
@@ -291,6 +294,73 @@ exit $LASTEXITCODE
     Assert ((Get-BuddyModelLabel 'https://api.dl.new/v1').Contains('Fast & free (DeepSeek)')) 'DeepSeek personality label'
     Assert ((Get-BuddyModelLabel 'https://api.example.com/v1') -ceq 'Custom provider') 'unknown provider uses the custom label'
     Write-Output 'PASS model switch: personality cards, quick switch preset with key check, preserved style/notes instructions and no phone pair.'
+}
+
+function Check-OpenRouterSignIn {
+    $offset = $requests.Count
+    $exchange = $url.Substring(0, $url.Length - 3)
+    $env:BUDDY_TEST_OPENROUTER_CODE = 'fixture-auth-code'
+    $env:BUDDY_TEST_OPENROUTER_EXCHANGE_ORIGIN = $exchange
+    try { $signed = Get-OpenRouterSignInKey } finally {
+        Remove-Item Env:BUDDY_TEST_OPENROUTER_CODE -ErrorAction SilentlyContinue
+        Remove-Item Env:BUDDY_TEST_OPENROUTER_EXCHANGE_ORIGIN -ErrorAction SilentlyContinue
+    }
+    Assert ($signed -ceq $key) 'OpenRouter sign-in returns the exchanged key'
+    $received = @($requests.ToArray()[$offset..($requests.Count - 1)])
+    $exchangeRequest = $received | Where-Object { $_.Path -ceq '/api/v1/auth/keys' } | Select-Object -First 1
+    Assert ($exchangeRequest -and $exchangeRequest.Body.code -ceq 'fixture-auth-code' -and
+        $exchangeRequest.Body.code_challenge_method -ceq 'S256' -and
+        ([string]$exchangeRequest.Body.code_verifier).Length -ge 32) 'OpenRouter sign-in exchanges the callback code with a PKCE verifier'
+    Write-Output 'PASS OpenRouter sign-in: local callback server, PKCE verifier exchange and key return.'
+}
+
+function Check-Hub {
+    $install = Install-App 'hub'
+    $homeDir = Join-Path $env:BUDDY_HOME 'home'
+    $null = [IO.Directory]::CreateDirectory($homeDir)
+    $settingsFile = Join-Path $homeDir 'buddy-settings.json'
+    [IO.File]::WriteAllText($settingsFile, (ConvertTo-Json @{ provider = 'OpenRouter'; baseURL = 'https://openrouter.ai/api/v1'; model = 'openrouter/free'; level = 'ask'; retention = 'keep'; phoneAutostart = $false; beginnerMode = $false }), $utf8)
+    $savedKeys = $env:BUDDY_TEST_HUB_KEYS
+    try {
+        $env:BUDDY_TEST_HUB_KEYS = 'Q'
+        $out = & powershell.exe @psArgs (Join-Path $install 'privacy.ps1') hub
+        Assert-Exit $LASTEXITCODE 0 $out 'hub quit'
+        $hubText = ($out -join "`n") -replace ([char]27 + '\[[0-9;?]*[A-Za-z]'), ''
+        Assert ($hubText.Contains('BUDDY HUB') -and $hubText.Contains('Open buddy chat') -and $hubText.Contains('Settings & save') -and $hubText.Contains('buddy hub closed.')) 'buddy hub renders the home dashboard and quits with Q'
+        $env:BUDDY_TEST_HUB_KEYS = 'Down,Down,Down,Down,Down,Down,Enter,Right,S'
+        $out = & powershell.exe @psArgs (Join-Path $install 'privacy.ps1') hub
+        Assert-Exit $LASTEXITCODE 0 $out 'hub save settings'
+        Assert ((Read-Json $settingsFile).retention -ceq '7') 'buddy hub settings Right changes retention and S saves it'
+        Assert (($out -join "`n").Contains('Saved settings. Closing buddy hub...')) 'buddy hub save closes the hub'
+        $env:BUDDY_TEST_HUB_KEYS = 'Down,Down,Down,Down,Down,Down,Down,Down,Down,Enter'
+        $out = & powershell.exe @psArgs (Join-Path $install 'privacy.ps1') hub
+        Assert-Exit $LASTEXITCODE 0 $out 'hub quit item'
+        Assert (($out -join "`n").Contains('buddy hub closed.')) 'buddy hub Quit item exits cleanly'
+    } finally {
+        $env:BUDDY_TEST_HUB_KEYS = $savedKeys
+    }
+    Write-Output 'PASS buddy hub renders, navigates settings, saves retention and closes.'
+}
+
+function Check-Menu {
+    $install = Install-App 'menu'
+    $answers = Join-Path $temp 'menu answers.json'
+    [IO.File]::WriteAllText($answers, '["14"]', $utf8)
+    $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') (Join-Path $install 'privacy.ps1') $answers menu
+    Assert-Exit $LASTEXITCODE 0 $out 'menu quit'
+    $text = $out -join "`n"
+    Assert ($text.Contains('buddy menu - pick a number:') -and $text.Contains('Open buddy') -and $text.Contains('Scheduled check-ins') -and $text.Contains('PROMPT Choice [14]')) 'buddy menu lists the friendly numbered actions and quits on 14'
+    $trigger = ConvertTo-BuddyScheduleTrigger 1
+    Assert ($trigger.type -ceq 'cron' -and $trigger.cron -ceq '0 8 * * *') 'morning schedule trigger'
+    $trigger = ConvertTo-BuddyScheduleTrigger 2 '18:30'
+    Assert ($trigger.type -ceq 'cron' -and $trigger.cron -ceq '30 18 * * *') 'daily schedule trigger'
+    $trigger = ConvertTo-BuddyScheduleTrigger 3 '09:05'
+    Assert ($trigger.type -ceq 'cron' -and $trigger.cron -ceq '5 9 * * 1-5') 'weekday schedule trigger'
+    $trigger = ConvertTo-BuddyScheduleTrigger 4 'every 2 hours'
+    Assert ($trigger.type -ceq 'every' -and $trigger.every -ceq '2 hours') 'interval schedule trigger'
+    $trigger = ConvertTo-BuddyScheduleTrigger 5 '30 minutes'
+    Assert ($trigger.type -ceq 'at' -and $trigger.at -ceq 'in 30 minutes') 'once schedule trigger'
+    Write-Output 'PASS buddy menu and schedule trigger parsing.'
 }
 
 function Check-SecurityRecovery {
@@ -985,7 +1055,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.15.4') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.16.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -993,7 +1063,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.15.4')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.0')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -1421,6 +1491,9 @@ try {
     Check-ServiceModelDefaults
     Check-ServerSetup
     Check-ModelSwitch
+    Check-OpenRouterSignIn
+    Check-Menu
+    Check-Hub
     Check-SecurityRecovery
     Check-LoggingAndSingleWindow
 } finally {

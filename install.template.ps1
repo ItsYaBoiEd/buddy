@@ -211,6 +211,7 @@
             [void][IO.Directory]::CreateDirectory($folder)
             foreach ($item in @(
                 @{ Name = 'buddy.lnk'; Arguments = ''; Description = 'Open buddy' },
+                @{ Name = 'buddy hub.lnk'; Arguments = 'hub'; Description = 'Open buddy hub setup menu' },
                 @{ Name = 'Phone buddy.lnk'; Arguments = '--phone'; Description = 'Click me anytime you want a new phone link' }
             )) {
                 $link = Join-Path $folder $item.Name

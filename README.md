@@ -2,7 +2,11 @@
 
 [![CI](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml/badge.svg)](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml)
 
-A friendly AI research companion for your PC **and** your phone. Ask it anything from the buddy window on your Windows 11 PC, or scan its QR code with the OpenCode app on your phone and keep talking from there. It can search the web for you, and your chats stay together.
+![20-second buddy demo: install, scan the QR code, and ask from your phone](docs/demo.gif)
+
+[Watch the 20-second demo as MP4](docs/demo.mp4): install on the PC, scan the QR code with the OpenCode app, and ask from your phone.
+
+A friendly AI research companion for your PC **and** your phone (Windows, macOS, and Linux). Ask it anything from the buddy window, or scan its QR code with the OpenCode app on your phone and keep talking from there. It can search the web for you, and your chats stay together.
 
 buddy is a small, ready-made baseline setup of [opencode](https://github.com/anomalyco/opencode) (MIT licence): one line installs it, a few questions set it up, and it starts **buddy on the PC** and **Phone buddy on your phone** straight away. It is deliberately simple so you can take it from here and adapt it to your own setup.
 
@@ -26,18 +30,28 @@ accept this. See [LICENSE](LICENSE) for the full licence text.
 
    If you see `'irm' is not recognized`, you are in Command Prompt: type `powershell`, press Enter, then paste the line again.
 
-3. Answer the setup questions (below). When it finishes, buddy opens on your PC, a **buddy** icon and a **Phone buddy** icon appear on your desktop, and setup shows a QR code and one-time link for your phone. Beginner setup also asks what you mostly want help with (writing, learning, research, everyday tasks or coding) and prints 4–5 copy-paste starter prompts for that. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type anything in buddy. `/models` switches models.
+3. Answer the setup questions (below). When it finishes, buddy opens on your PC, **buddy**, **buddy hub** and **Phone buddy** icons appear on your desktop, and setup shows a QR code and one-time link for your phone. Beginner setup also asks what you mostly want help with (writing, learning, research, everyday tasks or coding) and prints 4–5 copy-paste starter prompts for that. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type anything in buddy. `/models` switches models.
 4. Install the **OpenCode** app on your phone, then scan the QR code (or open the link on your phone). Scan this in the OpenCode app — same chats will appear there. It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
 
 No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
 
 Your PC has to be on, awake and online while you use buddy from your phone. Your phone and your PC talk to the same buddy, so chats and settings are shared.
 
+## Install (macOS)
+
+Works on Apple Silicon and Intel Macs. Open **Terminal** and paste:
+
+```
+curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | /bin/bash
+```
+
+It installs to `~/.local/share/buddy` and links `buddy` at `~/.local/bin/buddy` (add `~/.local/bin` to your PATH, or run `~/.local/bin/buddy`, if the command is not found). Your AI key and search key are saved as private `chmod 600` files, like Linux. The tray icon, desktop shortcuts and start at login are off on macOS; run buddy from Terminal. Phone buddy works as on Windows (keep the Mac awake and online while using it from your phone).
+
 ## Before you start (the short rundown)
 
 - **Chats stay on this computer.** They are saved in your buddy folder so you can come back to them; in setup you choose whether to keep them until you clear them, auto-clear after 7 or 30 days, or clear every time buddy closes. `buddy --clear-chats` clears them now; clearing chats never deletes files buddy made in its `work` folder.
 - **Messages go to the AI provider you pick.** buddy never sees them. Free tiers often say prompts may be used to improve their products; paid plans usually differ — check your provider's page.
-- **Your key is yours.** On Windows your AI key and web-search key are stored in **Windows Credential Manager** (generic credentials scoped to your Windows user and this buddy folder) and are read only when buddy starts, into the buddy process and its phone service. Older DPAPI key files migrate automatically on launch or `--setup`. On Linux they are private `chmod 600` files. Never share or sync your buddy folder or keys.
+- **Your key is yours.** On Windows your AI key and web-search key are stored in **Windows Credential Manager** (generic credentials scoped to your Windows user and this buddy folder) and are read only when buddy starts, into the buddy process and its phone service. Older DPAPI key files migrate automatically on launch or `--setup`. On Linux and macOS they are private `chmod 600` files. Never share or sync your buddy folder or keys.
 - **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
 - **Freedom levels:** Chat and search only; Ask first (default - asks before searching the web, opening web pages and anything outside its folder); Full freedom (can do anything your Windows account can, including reading keys, opening local/private links and changing buddy's files - use only when you trust the request). You can change this later with `buddy --setup`.
 - **Free tiers are limited.** Heavy use hits limits; paid use is between you and your provider. Use a free/prepaid key or set a spend limit on your provider account. `buddy --status` shows in plain English what is left where the provider reports it, and `buddy --models` switches to another free provider without editing any files.
@@ -75,8 +89,8 @@ shorter, plainer and step-by-step; `buddy --simple off` turns it off again. `bud
 memory note that both your PC and phone chats see; `buddy --forget 1` or `--forget all` removes notes.
 
 **1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them.
-**New to this? Pick OpenRouter (free models) or dl.new (free DeepSeek, no card).** Both start free in under a minute:
-choose the preset, open its link, create a key and paste it in.
+**New to this? Pick OpenRouter (free models) or dl.new (free DeepSeek, no card).** Both start free in under a minute.
+With OpenRouter, choose **1 Sign in with OpenRouter** (the default): buddy opens the browser, you click approve, and buddy receives its own key tied to your account - no key to copy. Pasting an API key is still there as **2 Paste an API key instead (Advanced)**. For dl.new and other presets, open the link and create a key.
 
 The table shows each service's free offer (checked 30 December 2026). **These are free to start, not unlimited: heavy
 use will hit their limits.** Check the provider's page before relying on one. For current free options or setup help,
@@ -95,7 +109,11 @@ Each row is a preset in setup: pick one, open its link, create a key and paste i
 any service's address, key and model name. The Kado invite link is a referral link: if you sign up through it,
 buddy's maker receives referral credit or benefits.
 
-**2. Your key.** When you pick a preset, setup shows the provider's key page and opens it in your browser. Sign in or create an account, create an API key, copy the whole key (not the page address), then paste it at the hidden prompt with Ctrl+V or right-click and press Enter. Extra spaces, quotes or a pasted `Bearer` prefix are cleaned up for you. The key stays on your PC, and setup checks it with the provider before finishing and says whether it was accepted or what went wrong. **Just want to look around first?** Pick **Skip for now** in the service menu to finish without a key, then add one later with the `--setup` command below.
+**2. Your key.** For OpenRouter, **1 Sign in with OpenRouter** opens the browser and approves a key tied to your own account; no copying needed. If you choose **2 Paste an API key instead (Advanced)** or another preset, setup shows the provider's key page and opens it in your browser. Sign in or create an account, create an API key, copy the whole key (not the page address), then paste it at the hidden prompt with Ctrl+V or right-click and press Enter. Extra spaces, quotes or a pasted `Bearer` prefix are cleaned up for you. The key stays on your PC (Credential Manager on Windows; private files on Linux/macOS), and setup checks it with the provider before finishing and says whether it was accepted or what went wrong. **Just want to look around first?** Pick **Skip for now** in the service menu to finish without a key, then add one later with the `--setup` command below.
+
+**Type `buddy menu` for a friendly numbered menu.** You do not need to remember the flags below: `buddy menu` lists open buddy, phone link, status, sign in/change provider, models, style, privacy, scheduled check-ins, notes, export, settings and uninstall. Pick a number.
+
+**Or open `buddy hub` (also the `buddy hub` desktop icon on Windows).** It is a full-screen ASCII dashboard in its own terminal window with arrow-key navigation: see your provider, model, phone status and notes at a glance, then open buddy, sign in with OpenRouter, pair a phone, switch model/style, manage scheduled check-ins, edit settings (←→ changes, S saves and closes the window automatically), check privacy or run the doctor. On narrow terminals it switches to a clean single-column layout. Great for setup and wiring without memorising commands.
 
 **3. How much freedom buddy gets.**
 - **Chat and search only**: buddy talks and searches the web (searching and opening a web page ask for your OK first), and can't touch your PC. Local/private network links are blocked.
@@ -185,6 +203,9 @@ server):
 
 | Command | What it does |
 |---|---|
+| `buddy hub` | Full-screen ASCII dashboard with arrow-key menus for setup, phone, models, schedule, settings and privacy. `buddy --hub` works too. |
+| `buddy menu` | Friendly numbered menu for every common task (no flags to remember). `buddy --menu` works too. |
+| `buddy --schedule` | Scheduled check-ins, e.g. every morning at 8: check three sites and tell me what changed (list, add, run now, pause/resume, delete). |
 | `buddy --privacy` | Show where chats/keys live, your history setting, key protection and phone state. |
 | `buddy --clear-chats` | Delete chats now (asks first; add a number of days to clear older chats, or `yes` to skip the question). |
 | `buddy --export-chats` | Save sanitized JSON copies of your chats to the `exports` folder. |
@@ -204,6 +225,16 @@ server):
 | `buddy --phone` | Pair a phone or get a new one-time QR/link; `--phone start` starts the service quietly; `--phone off` turns it off. |
 | `buddy --setup` | Change provider, key, freedom level, search key or (in Beginner mode) what you mostly want help with (your saved choices are the defaults). |
 | `buddy --help` | Show the command list. |
+
+## Scheduled check-ins
+
+Something buddy can do that a plain chat cannot: set a job once and let buddy run it for you.
+
+```
+buddy --schedule
+```
+
+Pick **Add a scheduled check-in**, type what to do (for example `check these three sites and tell me what changed`) and when (default: every morning at 8:00; daily/weekday times, every few hours, once later, or a cron schedule). It uses OpenCode's built-in automation scheduler, so it runs while Phone buddy's background service is on - keep your PC awake or use an always-on Linux server. Results appear in a dedicated scheduled chat. If the OpenCode app is paired to Phone buddy, OpenCode can send a phone notification when that chat needs your attention. Check-ins that browse pages need tools allowed while you are away, so Full freedom (`buddy --setup`) gives the smoothest experience.
 
 ## Ideas to make it your own
 
@@ -312,7 +343,8 @@ buddy's folder for a later install.
 GitHub Actions runs the checks on every push and pull request (`.github/workflows/ci.yml`): JavaScript and shell
 syntax, plugin security tests, Windows static checks (`tools/check-code.ps1`, which also rejects silent empty catch
 blocks and scripts over 500 lines), the full Windows app tests (`tests/test-app.ps1`) and the install tests
-(`tests/test-install.ps1`). The dev repo also runs the public export tests before export. `release.ps1` also runs the
+(`tests/test-install.ps1`). A macOS job runs the Unix installer under `/bin/bash` (macOS 3.2) with a bare system `PATH`
+and a path containing spaces, and checks the key-file platform switch. The dev repo also runs the public export tests before export. `release.ps1` also runs the
 static checks and app/install test suites automatically before it builds a release (use `-SkipTests` only for an
 emergency), and a live redirect-guard test against the pinned opencode runtime whenever it is built (also available as
 `tests\test-redirect.ps1` with `BUDDY_TEST_OPENCODE` set to the pinned executable). Run the same static check locally with:

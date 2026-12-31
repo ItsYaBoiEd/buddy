@@ -63,7 +63,7 @@ function Remove-Installation {
     foreach ($folder in 'DesktopDirectory', 'Programs') {
         $directory = if ($env:BUDDY_TEST_SHORTCUT_DIR) { Join-Path $env:BUDDY_TEST_SHORTCUT_DIR $folder } else { [Environment]::GetFolderPath($folder) }
         if ($directory) {
-            foreach ($name in 'buddy.lnk', 'Phone buddy.lnk') {
+            foreach ($name in 'buddy.lnk', 'buddy hub.lnk', 'Phone buddy.lnk') {
                 $shortcut = Join-Path $directory $name
                 if ((Test-Path -LiteralPath $shortcut -PathType Leaf) -and (Test-OwnedShortcut $shortcut $root)) {
                     Remove-Item -LiteralPath $shortcut -Force
