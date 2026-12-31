@@ -383,7 +383,8 @@ try {
                 }
             }
         } catch {
-            Write-BuddyCatch -Context "reading existing compaction settings from $existingConfigFile" -ErrorRecord $_ -Root $root -Level 'DEBUG'
+            Write-BuddyCatch -Context "reading existing compaction settings from $existingConfigFile" -ErrorRecord $_ -Root $root
+            $null = Backup-BuddyBrokenFile $existingConfigFile
         }
     }
     foreach ($customInstruction in $existingCustomInstructions) { if ($instructionFiles -notcontains $customInstruction) { $instructionFiles += $customInstruction } }
@@ -405,7 +406,11 @@ try {
         $config.tool_output = @{max_bytes = $matchedPreset.toolOutputBytes}
     }
     if ($null -ne $existingCompaction) { $config['compaction'] = $existingCompaction }
-    $handoffAfter = if ($previous -and $previous.PSObject.Properties['handoffAfter'] -and $null -ne $previous.handoffAfter) { [int]$previous.handoffAfter } else { 2 }
+    $handoffAfter = 2
+    if ($previous -and $previous.PSObject.Properties['handoffAfter'] -and $null -ne $previous.handoffAfter) {
+        $parsedHandoff = 0
+        if ([int]::TryParse([string]$previous.handoffAfter, [ref]$parsedHandoff)) { $handoffAfter = $parsedHandoff }
+    }
     $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; handoffAfter = $handoffAfter}
     $null = [IO.Directory]::CreateDirectory($configDir)
     if ($serverSetup) {

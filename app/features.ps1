@@ -158,7 +158,13 @@ function Get-BuddyCompactionLabel($Compaction) {
 function Get-BuddyHandoffLabel([string]$Root) {
     $settings = Read-BuddySettings $Root
     $has = $settings.Contains('handoffAfter') -and $null -ne $settings['handoffAfter'] -and [string]$settings['handoffAfter'] -ne ''
-    $count = if ($has) { [int]$settings['handoffAfter'] } else { 2 }
+    $parsedCount = 0
+    if ($has -and [int]::TryParse([string]$settings['handoffAfter'], [ref]$parsedCount)) {
+        $count = $parsedCount
+    } else {
+        $has = $false
+        $count = 2
+    }
     if ($count -le 0) { return @{ Count = 0; Text = 'off'; IsDefault = $false } }
     $isDefault = (-not $has) -or ($count -eq 2)
     $text = if ($count -eq 1) { 'after 1 compaction' } else { "after $count compactions" }

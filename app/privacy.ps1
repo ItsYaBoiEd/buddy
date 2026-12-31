@@ -19,15 +19,18 @@ Import-BuddySecretsEnv $configDir
 
 $actionName = ([string]$Action).ToLowerInvariant()
 if ($actionName -eq 'privacy') { $actionName = 'show' }
-if ($Extra -ieq 'yes') { $Yes = $true }
-elseif ($Extra -match '^\d+$') {
-    $parsedDays = 0
-    if (-not [int]::TryParse($Extra, [ref]$parsedDays) -or $parsedDays -lt 1 -or $parsedDays -gt 36500) {
-        Write-Host 'Give a number of days from 1 to 36500, or use yes to delete all chats.'
-        exit 1
+if ($actionName -eq 'clear') {
+    if ($Extra -ieq 'yes') {
+        $Yes = $true
+    } elseif ($Extra) {
+        $parsedDays = 0
+        if ($Extra -notmatch '^\d+$' -or -not [int]::TryParse($Extra, [ref]$parsedDays) -or $parsedDays -lt 1 -or $parsedDays -gt 36500) {
+            Write-Host 'Give a number of days from 1 to 36500, or use yes to delete all chats.'
+            exit 1
+        }
+        $Days = $parsedDays
+        if ($Confirm -ieq 'yes') { $Yes = $true }
     }
-    $Days = $parsedDays
-    if ($Confirm -ieq 'yes') { $Yes = $true }
 }
 
 function Read-PrivacyChoice([string]$Prompt, [int]$Count, [int]$Default = 0) {

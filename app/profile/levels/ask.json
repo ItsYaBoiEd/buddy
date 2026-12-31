@@ -1,6 +1,6 @@
 [
   {"action":"*","resource":"*","effect":"ask"},
-  {"action":"websearch","resource":"*","effect":"allow"},
+  {"action":"websearch","resource":"*","effect":"ask"},
   {"action":"webfetch","resource":"https://*","effect":"ask"},
   {"action":"read","resource":"*","effect":"allow"},
   {"action":"edit","resource":"*","effect":"allow"},

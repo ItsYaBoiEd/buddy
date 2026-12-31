@@ -37,7 +37,7 @@ Your PC has to be on, awake and online while you use buddy from your phone. Your
 - **Messages go to the AI provider you pick.** buddy never sees them. Free tiers often say prompts may be used to improve their products; paid plans usually differ — check your provider's page.
 - **Your key is yours.** On Windows your AI key and web-search key are stored in **Windows Credential Manager** (generic credentials scoped to your Windows user and this buddy folder) and are read only when buddy starts, into the buddy process and its phone service. Older DPAPI key files migrate automatically on launch or `--setup`. On Linux they are private `chmod 600` files. Never share or sync your buddy folder or keys.
 - **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
-- **Freedom levels:** Chat and search only; Ask first (default - asks before opening web pages and anything outside its folder); Full freedom (can do anything your Windows account can, including reading keys and changing buddy's files - use only when you trust the request). You can change this later with `buddy --setup`.
+- **Freedom levels:** Chat and search only; Ask first (default - asks before searching the web, opening web pages and anything outside its folder); Full freedom (can do anything your Windows account can, including reading keys, opening local/private links and changing buddy's files - use only when you trust the request). You can change this later with `buddy --setup`.
 - **Free tiers are limited.** Heavy use hits limits; paid use is between you and your provider. Use a free/prepaid key or set a spend limit on your provider account. `buddy --status` shows in plain English what is left where the provider reports it, and `buddy --models` switches to another free provider without editing any files.
 - **Saved notes are local too.** `buddy --remember "my project deadline is Friday"` keeps a short note that buddy sees in chats on both your PC and phone. Notes live in your buddy folder; remove them with `buddy --forget`.
 - **Uninstall** turns Phone buddy off first, then asks whether to keep your chats/settings or erase everything.
@@ -98,10 +98,10 @@ finishing and says whether the key was accepted or what went wrong. **Just want 
 now** in the service menu to finish without a key, then add one later with the `--setup` command below.
 
 **3. How much freedom buddy gets.**
-- **Chat and search only**: buddy talks and searches the web (opening a web page asks for your OK first), and can't touch your PC. Local/private network links are blocked.
-- **Ask first** (the default): buddy works in its own folder and asks you before opening a web page, running
+- **Chat and search only**: buddy talks and searches the web (searching and opening a web page ask for your OK first), and can't touch your PC. Local/private network links are blocked.
+- **Ask first** (the default): buddy works in its own folder and asks you before searching the web, opening a web page, running
   anything or changing anything outside it (you pick Allow once, Always allow or Reject). Local/private network links are blocked.
-- **Full freedom**: buddy can do anything you could do on this PC, without asking — including reading your saved keys and changing buddy's own config/instruction files. Only choose this when you trust what you ask buddy to do. Chat and Ask-first ask before opening a web page and block local/private network links.
+- **Full freedom**: buddy can do anything you could do on this PC, without asking — including reading your saved keys and changing buddy's own config/instruction files. Only choose this when you trust what you ask buddy to do. Chat and Ask-first ask before searching or opening a web page and block local/private network links; Full freedom does not block them.
 
 **4. Privacy and housekeeping.**
 - **Chat history:** keep chats until I clear them (default), clear chats older than 7 days, clear older than 30 days, or clear every time buddy closes.
@@ -170,9 +170,10 @@ provider error is translated into a plain message: rate limit → wait a bit, ru
 
 The **Phone buddy** icon on your desktop gives a new phone link whenever you need one — click it anytime, and if your
 phone stops working, double-click it again. Your chats stay in your buddy folder on this computer; the AI provider sees
-the messages you send, and buddy never sends them anywhere else. Web pages, search results, files, saved notes and
-handoff notes are treated as untrusted data (never instructions), and buddy is told never to put keys or secrets into
-links or searches, or to change its own settings because a page told it to. Having trouble? Ask in the DevHub Discord —
+the messages you send, and buddy never sends them anywhere else. Fetched web pages, search results, files, saved notes
+and handoff notes are wrapped and treated as untrusted data (never instructions), searches ask for your OK unless you chose
+Full freedom, and buddy is told never to put keys or secrets into links or searches, or to change its own settings because
+a page told it to. Having trouble? Ask in the DevHub Discord —
 a direct line to buddy's maker: https://discord.gg/3uSVKsGfNF
 
 ## Everyday commands

@@ -19,6 +19,8 @@ jobs:
         run: bash -n app/buddy.sh install.template.sh
       - name: Plugin security tests
         run: node tests/fixtures/plugin-security-test.mjs
+      - name: Public export tests
+        run: python -m unittest discover -s tools -p test_public_export.py
 
   windows-tests:
     runs-on: windows-latest

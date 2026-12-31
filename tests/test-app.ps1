@@ -37,6 +37,7 @@ function Install-App([string]$Name) {
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
     Copy-Item -LiteralPath (Join-Path $app 'ratelimit') -Destination (Join-Path $install 'ratelimit') -Recurse
     Copy-Item -LiteralPath (Join-Path $app 'compaction') -Destination (Join-Path $install 'compaction') -Recurse
+    Copy-Item -LiteralPath (Join-Path $app 'guard') -Destination (Join-Path $install 'guard') -Recurse
     Copy-Item -LiteralPath (Join-Path $fixtures 'profile') -Destination $profileDir -Recurse
     foreach ($level in 'chat', 'ask', 'full') {
         $relative = "profile\levels\$level.json"
@@ -318,6 +319,16 @@ function Check-SecurityRecovery {
     Assert-Exit $LASTEXITCODE 0 $out 'interactive setup recovers from corrupt settings'
     Assert (@(Get-ChildItem -LiteralPath (Join-Path $env:BUDDY_HOME 'home') -Filter 'buddy-settings.json.broken-*').Count -eq 1) 'setup backs up corrupt settings before recovering'
     Assert ((Read-Json $settingsFile).provider -is [string]) 'setup rewrites valid settings after corruption'
+
+    # NEW-8: a corrupt opencode.json is backed up before setup writes a fresh config.
+    $install = Install-App 'corrupt config'
+    $configDir = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $null = [IO.Directory]::CreateDirectory($configDir)
+    [IO.File]::WriteAllText((Join-Path $configDir 'opencode.json'), '{"instructions":["level.md","custom.md"]', $utf8)
+    $out = Invoke-Prompts @('3', '', '', '', '')
+    Assert-Exit $LASTEXITCODE 0 $out 'interactive setup recovers from corrupt opencode.json'
+    Assert (@(Get-ChildItem -LiteralPath $configDir -Filter 'opencode.json.broken-*').Count -eq 1) 'setup backs up corrupt opencode.json before recovering'
+    Assert ((Read-Json (Join-Path $configDir 'opencode.json')).model -ceq 'buddy/chat') 'setup writes a valid opencode.json after corruption'
 
     # PI-6 / BUG-10: custom instructions are preserved; notes are wrapped as reference data; corrupt notes/settings are backed up.
     $secRoot = Join-Path $temp 'security config'
@@ -945,6 +956,15 @@ try {
     Assert-Exit $LASTEXITCODE 0 $out 'compact default reset'
     $compactionCfg = (Read-Json (Join-Path $privacyConfig 'opencode.json')).compaction
     Assert ($compactionCfg.auto -eq $true -and -not $compactionCfg.PSObject.Properties['buffer']) '--compact default removes the custom buffer'
+    # NEW-9: a non-numeric handoffAfter falls back to the default instead of crashing --privacy/--status/--compact.
+    $savedSettingsText = [IO.File]::ReadAllText($privacySettings)
+    [IO.File]::WriteAllText($privacySettings, (ConvertTo-Json @{ provider = 'OpenRouter'; baseURL = 'https://openrouter.ai/api/v1'; model = 'openrouter/free'; level = 'ask'; handoffAfter = 'abc' }), $utf8)
+    $out = & (Join-Path $install 'buddy.cmd') --privacy
+    Assert-Exit $LASTEXITCODE 0 $out 'privacy with non-numeric handoffAfter'
+    Assert (($out -join "`n").Contains('Fresh-chat handoff: after 2 compactions (default)')) 'non-numeric handoffAfter falls back to default in --privacy'
+    $out = & (Join-Path $install 'buddy.cmd') --status
+    Assert-Exit $LASTEXITCODE 0 $out 'status with non-numeric handoffAfter'
+    [IO.File]::WriteAllText($privacySettings, $savedSettingsText, $utf8)
     $out = & (Join-Path $install 'buddy.cmd') --compact handoff 3
     Assert-Exit $LASTEXITCODE 0 $out 'compact handoff 3'
     Assert ((Read-Json $privacySettings).handoffAfter -eq 3 -and ($out -join "`n").Contains('after 3 compaction(s)')) '--compact handoff 3 saves the handoff threshold'
@@ -963,7 +983,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.15.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.15.1') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -971,7 +991,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.15.0')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.15.1')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -1008,6 +1028,14 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --clear-chats 0
     Assert-Exit $LASTEXITCODE 1 $out 'clear chats zero'
     Assert (($out -join "`n").Contains('Give a number of days from 1 to 36500')) 'clear-chats rejects zero days instead of deleting everything'
+    $deletesBeforeBad = if ([IO.File]::Exists($deleteLog)) { @(Get-Content $deleteLog).Count } else { 0 }
+    $out = & (Join-Path $install 'buddy.cmd') --clear-chats 7d yes
+    Assert-Exit $LASTEXITCODE 1 $out 'clear chats non-numeric days'
+    Assert (($out -join "`n").Contains('Give a number of days from 1 to 36500')) 'clear-chats rejects non-numeric day text instead of deleting everything'
+    $out = & (Join-Path $install 'buddy.cmd') --clear-chats foo yes
+    Assert-Exit $LASTEXITCODE 1 $out 'clear chats word and confirm'
+    $deletesAfterBad = if ([IO.File]::Exists($deleteLog)) { @(Get-Content $deleteLog).Count } else { 0 }
+    Assert ($deletesAfterBad -eq $deletesBeforeBad) 'invalid clear-chats arguments delete nothing'
     $out = & (Join-Path $install 'buddy.cmd') --clear-chats yes
     Assert-Exit $LASTEXITCODE 0 $out 'clear all chats'
     $deletes = @(Get-Content $deleteLog | ForEach-Object { (ConvertFrom-Json $_).args -join '|' })
@@ -1220,8 +1248,8 @@ try {
     $privateUrls += 16..31 | ForEach-Object { "https://172.$_.*" }
     $privateUrls += 'https://[*', 'https://*.local*', 'https://*.lan*', 'https://*.home*', 'https://*.internal*'
     $expectedRules = @{
-        chat = '*:*:deny|websearch:*:allow|webfetch:https://*:ask'
-        ask = '*:*:ask|websearch:*:allow|webfetch:https://*:ask|read:*:allow|edit:*:allow|external_directory:*:ask'
+        chat = '*:*:deny|websearch:*:ask|webfetch:https://*:ask'
+        ask = '*:*:ask|websearch:*:ask|webfetch:https://*:ask|read:*:allow|edit:*:allow|external_directory:*:ask'
         full = '*:*:allow'
     }
     foreach ($level in 'chat', 'ask') {
@@ -1238,7 +1266,7 @@ try {
         Assert-Exit $LASTEXITCODE 0 $out "setup $level"
         Assert ($out -ccontains 'All set.') 'completion message'
         Check-Probes $offset $model
-        $homeFileNames = @(Get-ChildItem -LiteralPath $homeDir -File -Recurse | Where-Object { $_.FullName -notmatch '\\logs\\' } | ForEach-Object { $_.FullName.Substring($homeDir.Length + 1) })
+        $homeFileNames = @(Get-ChildItem -LiteralPath $homeDir -File -Recurse | Where-Object { $_.FullName -notmatch '\\logs\\' -and $_.Name -notlike 'opencode.json.broken-*' } | ForEach-Object { $_.FullName.Substring($homeDir.Length + 1) })
     Assert ($homeFileNames.Count -eq 14) "config files, persona and /help /start/style commands written and no key file: $($homeFileNames -join ', ')"
         Assert (-not [IO.File]::Exists((Join-Path $config 'key.dpapi')) -and -not [IO.File]::Exists((Join-Path $config 'key.txt'))) 'no plaintext or DPAPI key file remains'
         Assert ((Read-BuddyCredential $config 'provider') -ceq $key) 'provider key is stored in Windows Credential Manager'

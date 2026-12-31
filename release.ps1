@@ -64,6 +64,12 @@ try {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $step.Path
             if ($LASTEXITCODE -ne 0) { throw "Release preflight failed: $($step.Name)." }
         }
+        $exportTests = Join-Path $PSScriptRoot 'tools\test_public_export.py'
+        if ([IO.File]::Exists($exportTests)) {
+            Write-Host 'Release preflight: public export tests...'
+            & python -m unittest discover -s (Join-Path $PSScriptRoot 'tools') -p test_public_export.py
+            if ($LASTEXITCODE -ne 0) { throw 'Release preflight failed: public export tests.' }
+        }
     }
     $scratch = Join-Path $PSScriptRoot '.scratch'
     $build = Join-Path $scratch ('release-' + [guid]::NewGuid().ToString('N'))

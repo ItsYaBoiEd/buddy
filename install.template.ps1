@@ -30,6 +30,62 @@
         return $false
     }
 
+    function Invoke-BuddyServiceCommand($rootPath, $runtimePath, [string[]]$serviceArgs, [bool]$withSecrets) {
+        $exe = Join-Path $runtimePath 'opencode.exe'
+        if (![IO.File]::Exists($exe)) { return -1 }
+        foreach ($dir in @(
+            (Join-Path $rootPath 'home\config\opencode'), (Join-Path $rootPath 'home\data'),
+            (Join-Path $rootPath 'home\cache'), (Join-Path $rootPath 'home\state'),
+            (Join-Path $rootPath 'home\tmp'), (Join-Path $rootPath 'work')
+        )) {
+            if (![IO.Directory]::Exists($dir)) { $null = [IO.Directory]::CreateDirectory($dir) }
+        }
+        $settings = [ordered]@{
+            BUDDY_HOME = $rootPath
+            XDG_CONFIG_HOME = Join-Path $rootPath 'home\config'
+            XDG_DATA_HOME = Join-Path $rootPath 'home\data'
+            XDG_CACHE_HOME = Join-Path $rootPath 'home\cache'
+            XDG_STATE_HOME = Join-Path $rootPath 'home\state'
+            TEMP = Join-Path $rootPath 'home\tmp'
+            TMP = Join-Path $rootPath 'home\tmp'
+            OPENCODE_CONFIG = Join-Path $rootPath 'app\search.json'
+            OPENCODE_CONFIG_PROJECT_DISABLE = '1'
+            OPENCODE_DISABLE_CLAUDE_CODE = '1'
+            OPENCODE_DISABLE_AUTOUPDATE = '1'
+            OPENCODE_DISABLE_FREE_MODELS = '1'
+        }
+        $cleared = @('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME',
+            'OPENCODE_PASSWORD', 'BUDDY_API_KEY', 'BUDDY_KEENABLE_KEY')
+        $saved = @{}
+        foreach ($name in @($settings.Keys) + $cleared) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        $serverVars = @()
+        foreach ($item in @(Get-ChildItem Env:)) {
+            if ($item.Name -like 'OPENCODE_SERVER*') { $serverVars += ,@($item.Name, [string]$item.Value) }
+        }
+        try {
+            foreach ($name in $settings.Keys) { [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process') }
+            foreach ($name in $cleared) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+            foreach ($pair in $serverVars) { Remove-Item -LiteralPath ("Env:" + $pair[0]) -ErrorAction SilentlyContinue }
+            if ($withSecrets) {
+                # The phone service needs the same decrypted key and isolation flags as a normal launch.
+                $secrets = Join-Path $rootPath 'app\secrets.ps1'
+                if ([IO.File]::Exists($secrets)) {
+                    . $secrets
+                    Import-BuddySecretsEnv (Join-Path $rootPath 'home\config\opencode')
+                }
+            }
+            & $exe @serviceArgs 2>$null | Out-Null
+            return $LASTEXITCODE
+        } catch {
+            return -1
+        } finally {
+            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+            foreach ($pair in $serverVars) { [Environment]::SetEnvironmentVariable($pair[0], $pair[1], 'Process') }
+        }
+    }
+
     function Stop-BuddyService($rootPath, $runtimePath) {
         # The background service answers the phone, so a reinstall or update would see it as a
         # running buddy. Stop only that service; an open interactive buddy still refuses safely.
@@ -38,7 +94,9 @@
         foreach ($process in @(Get-Process -Name opencode -ErrorAction SilentlyContinue)) {
             $path = $process.Path
             $info = $null
-            try { $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)" } catch {}
+            try { $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)" } catch {
+                Write-Host "Could not inspect a running buddy process: $($_.Exception.Message)"
+            }
             if (!$path -and $info) { $path = $info.ExecutablePath }
             if (!$path -or !$path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
             $command = if ($info -and $info.CommandLine) { [string]$info.CommandLine } else { '' }
@@ -46,30 +104,7 @@
             $service = $true
         }
         if (!$service) { return }
-        $settings = [ordered]@{
-            BUDDY_HOME = $rootPath
-            XDG_CONFIG_HOME = Join-Path $rootPath 'home\config'
-            XDG_DATA_HOME = Join-Path $rootPath 'home\data'
-            XDG_CACHE_HOME = Join-Path $rootPath 'home\cache'
-            XDG_STATE_HOME = Join-Path $rootPath 'home\state'
-            TEMP = Join-Path $rootPath 'home\tmp'
-            TMP = Join-Path $rootPath 'home\tmp'
-            OPENCODE_CONFIG = Join-Path $rootPath 'app\search.json'
-        }
-        $cleared = @('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME')
-        $saved = @{}
-        foreach ($name in @($settings.Keys) + $cleared) {
-            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-        }
-        try {
-            foreach ($name in $settings.Keys) { [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process') }
-            foreach ($name in $cleared) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
-            $exe = Join-Path $runtimePath 'opencode.exe'
-            if ([IO.File]::Exists($exe)) { & $exe service stop 2>$null | Out-Null }
-        } catch {
-        } finally {
-            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
-        }
+        $null = Invoke-BuddyServiceCommand $rootPath $runtimePath @('service', 'stop') $false
         for ($waited = 0; $waited -lt 20 -and (Test-BuddyRunning $runtimePath); $waited++) {
             Start-Sleep -Milliseconds 250
         }
@@ -77,31 +112,9 @@
 
     function Start-BuddyService($rootPath, $runtimePath) {
         # Updates stop the shared phone service to swap the runtime; bring it back if phone was on.
-        $exe = Join-Path $runtimePath 'opencode.exe'
-        if (![IO.File]::Exists($exe)) { return }
-        $settings = [ordered]@{
-            BUDDY_HOME = $rootPath
-            XDG_CONFIG_HOME = Join-Path $rootPath 'home\config'
-            XDG_DATA_HOME = Join-Path $rootPath 'home\data'
-            XDG_CACHE_HOME = Join-Path $rootPath 'home\cache'
-            XDG_STATE_HOME = Join-Path $rootPath 'home\state'
-            TEMP = Join-Path $rootPath 'home\tmp'
-            TMP = Join-Path $rootPath 'home\tmp'
-            OPENCODE_CONFIG = Join-Path $rootPath 'app\search.json'
-        }
-        $cleared = @('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR', 'OPENCODE_DB', 'OPENCODE_TEST_HOME')
-        $saved = @{}
-        foreach ($name in @($settings.Keys) + $cleared) {
-            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-        }
-        try {
-            foreach ($name in $settings.Keys) { [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process') }
-            foreach ($name in $cleared) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
-            & $exe service start 2>$null | Out-Null
-        } catch {
+        $code = Invoke-BuddyServiceCommand $rootPath $runtimePath @('service', 'start') $true
+        if ($code -ne 0) {
             Write-Host 'Could not restart Phone buddy automatically; open Phone buddy on your desktop if you need a new link.'
-        } finally {
-            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
         }
     }
 

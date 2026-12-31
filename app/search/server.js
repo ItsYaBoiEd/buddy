@@ -33,16 +33,15 @@ function connection(keyFile) {
 
 function retryDeadline(header) {
   const now = Date.now()
-  let deadline = NaN
-  if (/^\d+$/.test(header ?? "")) {
-    const seconds = Number(header)
-    if (Number.isFinite(seconds) && seconds > 0) deadline = now + seconds * 1000
-  } else if (/[a-z]/i.test(header ?? "")) {
-    const date = Date.parse(header)
-    if (Number.isFinite(date)) deadline = date
+  const text = String(header ?? "").trim()
+  if (/^\d+$/.test(text)) {
+    const seconds = Number(text)
+    if (Number.isFinite(seconds)) return Math.min(now + seconds * 1000, now + MAX_RETRY_SECONDS * 1000)
+  } else if (/[a-z]/i.test(text)) {
+    const date = Date.parse(text)
+    if (Number.isFinite(date)) return Math.min(Math.max(date, now), now + MAX_RETRY_SECONDS * 1000)
   }
-  if (!Number.isFinite(deadline) || deadline <= now) deadline = now + 60_000
-  return Math.min(deadline, now + MAX_RETRY_SECONDS * 1000)
+  return now + 60_000
 }
 
 // A separate marker per deadline lets concurrent buddy windows honor every

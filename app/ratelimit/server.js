@@ -64,25 +64,63 @@ function requestHost(event) {
   }
 }
 
+function settingsFile() {
+  try {
+    if (process.env.XDG_CONFIG_HOME) return join(process.env.XDG_CONFIG_HOME, "..", "buddy-settings.json")
+    if (process.env.BUDDY_HOME) return join(process.env.BUDDY_HOME, "home", "buddy-settings.json")
+    if (process.env.HOME) return join(process.env.HOME, ".local", "share", "buddy", "home", "buddy-settings.json")
+    if (process.env.LOCALAPPDATA) return join(process.env.LOCALAPPDATA, "buddy", "home", "buddy-settings.json")
+  } catch (error) {
+    logBuddy("WARN", "buddy-ratelimit resolving the settings path", error)
+  }
+  return ""
+}
+
+function addHost(hosts, base) {
+  if (typeof base !== "string" || !base) return
+  try { hosts.add(new URL(base).host.toLowerCase()) } catch (error) {
+    logBuddy("DEBUG", "buddy-ratelimit parsing a provider baseURL", error)
+  }
+}
+
 function providerHosts() {
   const hosts = new Set()
-  try {
-    const configDir = process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "opencode") : ""
-    if (!configDir) return hosts
-    const config = JSON.parse(readFileSync(join(configDir, "opencode.json"), "utf8"))
-    const providers = config.providers || config.provider || {}
-    for (const provider of Object.values(providers || {})) {
-      const base = provider?.settings?.baseURL || provider?.options?.baseURL || provider?.options?.baseUrl
-      if (typeof base === "string") {
-        try { hosts.add(new URL(base).host.toLowerCase()) } catch (error) {
-          logBuddy("DEBUG", "buddy-ratelimit parsing a provider baseURL", error)
-        }
+  const configDir = process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "opencode") : ""
+  if (configDir) {
+    try {
+      const config = JSON.parse(readFileSync(join(configDir, "opencode.json"), "utf8"))
+      const providers = config.providers || config.provider || {}
+      for (const provider of Object.values(providers || {})) {
+        addHost(hosts, provider?.settings?.baseURL || provider?.options?.baseURL || provider?.options?.baseUrl)
       }
+    } catch (error) {
+      if (error?.code !== "ENOENT") logBuddy("WARN", "buddy-ratelimit reading provider hosts from opencode.json", error)
     }
-  } catch (error) {
-    if (error?.code !== "ENOENT") logBuddy("DEBUG", "buddy-ratelimit reading provider hosts", error)
+  }
+  if (hosts.size === 0) {
+    // User edits can leave opencode.json unreadable; setup's saved provider URL is still a safe host to translate.
+    try {
+      const file = settingsFile()
+      if (file) {
+        const settings = JSON.parse(readFileSync(file, "utf8"))
+        addHost(hosts, settings?.baseURL)
+      }
+    } catch (error) {
+      if (error?.code !== "ENOENT") logBuddy("WARN", "buddy-ratelimit reading the fallback provider host from buddy-settings.json", error)
+    }
   }
   return hosts
+}
+
+function responseHost(response) {
+  try {
+    const url = response && typeof response.url === "string" ? response.url : ""
+    if (!url) return ""
+    return new URL(url).host.toLowerCase()
+  } catch (error) {
+    logBuddy("DEBUG", "buddy-ratelimit parsing the response URL", error)
+    return ""
+  }
 }
 
 function replaceBody(event, status, type, code, message) {
@@ -121,7 +159,8 @@ export default {
           return
         }
         const allowedHosts = providerHosts()
-        if (allowedHosts.size === 0 || !allowedHosts.has(host)) return
+        const finalHost = responseHost(response)
+        if (allowedHosts.size === 0 || (!allowedHosts.has(host) && !(finalHost && allowedHosts.has(finalHost)))) return
         const headers = response.headers
         if (status >= 200 && status < 300) {
           const remaining = headerNumber(headers, ["x-ratelimit-remaining-requests", "x-ratelimit-remaining"])

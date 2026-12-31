@@ -17,7 +17,8 @@ $bundle = 'buddy-1.0.0.zip'
 $marker = Join-Path $root 'launch-marker.txt'
 $variables = @('TEMP', 'TMP', 'BUDDY_HOME', 'BUDDY_RELEASE_BASE', 'BUDDY_TEST_SHORTCUT_DIR',
     'BUDDY_TEST_BUDDY_SHA256', 'BUDDY_TEST_OPENCODE_SHA256', 'BUDDY_TEST_LAUNCH_FAIL',
-    'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432')
+    'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'DUMP_PATH', 'BUDDY_TEST_SERVICE_FAIL',
+    'BUDDY_API_KEY', 'BUDDY_KEENABLE_KEY', 'OPENCODE_PASSWORD', 'OPENCODE_SERVER_TEST')
 $saved = @{}
 foreach ($key in $variables) { $saved[$key] = [Environment]::GetEnvironmentVariable($key) }
 
@@ -118,6 +119,8 @@ try {
     }
     Copy-Item -LiteralPath (Join-Path $fixtures 'app') -Destination $repo -Recurse
     Copy-Item -LiteralPath (Join-Path $project 'app/buddy.sh') -Destination (Join-Path $repo 'app')
+    Copy-Item -LiteralPath (Join-Path $project 'app/secrets.ps1') -Destination (Join-Path $repo 'app')
+    Copy-Item -LiteralPath (Join-Path $project 'app/logging.ps1') -Destination (Join-Path $repo 'app')
     $launcherText = Read-ShellScript (Join-Path $repo 'app/buddy.sh')
     foreach ($flag in '--setup', '--phone', '--autostart', '--uninstall', '--continue') {
         Assert ($launcherText.Contains($flag)) "Missing $flag in buddy.sh."
@@ -190,7 +193,7 @@ try {
     $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $dist $bundle))
     try {
         $entries = $zip.Entries | Where-Object Name | ForEach-Object { $_.FullName }
-        Assert-Names $entries @('app/buddy.cmd', 'app/buddy.sh', 'app/profile/config.txt', 'app/LICENSE', 'app/THIRD-PARTY-NOTICES.md',
+        Assert-Names $entries @('app/buddy.cmd', 'app/buddy.sh', 'app/secrets.ps1', 'app/logging.ps1', 'app/profile/config.txt', 'app/LICENSE', 'app/THIRD-PARTY-NOTICES.md',
             'app/version.txt', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md')
         $reader = [IO.StreamReader]::new($zip.GetEntry('app/version.txt').Open())
         try { $packedVersion = $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
@@ -368,6 +371,90 @@ try {
     Check-Links
     Assert (!(Test-Path -LiteralPath (Join-Path $root 'staging'))) 'The staging backup was left behind.'
     Write-Output 'PASS launcher exit 1 keeps the upgrade and both shortcuts, removes staging and reports success'
+
+    # NEW-1: an update with Phone buddy on restarts the service with keys, isolation flags and no inherited OpenCode env.
+    $phone = Join-Path $run 'phone service'
+    [void][IO.Directory]::CreateDirectory($phone)
+    $dumpSource = Join-Path $phone 'dump.cs'
+    $dumpExe = Join-Path $phone 'opencode.exe'
+    @'
+using System;
+using System.IO;
+using System.Text;
+class P {
+    static int Main(string[] a) {
+        var sb = new StringBuilder();
+        sb.AppendLine("ARGS=" + string.Join(" ", a));
+        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) {
+            string k = (string)e.Key;
+            if (k.StartsWith("BUDDY") || k.StartsWith("OPENCODE") || k.StartsWith("XDG_") || k == "TEMP" || k == "TMP") sb.AppendLine(k + "=" + e.Value);
+        }
+        File.AppendAllText(Environment.GetEnvironmentVariable("DUMP_PATH"), sb.ToString() + "\n---\n");
+        if (Environment.GetEnvironmentVariable("BUDDY_TEST_SERVICE_FAIL") == "1" && a.Length > 1 && a[0] == "service" && a[1] == "start") return 1;
+        return 0;
+    }
+}
+'@ | Set-Content -LiteralPath $dumpSource -Encoding UTF8
+    & $hostExe -NoProfile -NonInteractive -Command {
+        param($Source, $Output)
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        Add-Type -TypeDefinition ([IO.File]::ReadAllText($Source)) -OutputType ConsoleApplication -OutputAssembly $Output
+    } -Args $dumpSource,$dumpExe
+    Assert ($LASTEXITCODE -eq 0) 'compile phone service env dumper'
+    $dumpZip = Join-Path $phone $x64
+    $zip = [IO.Compression.ZipFile]::Open($dumpZip, 'Create')
+    try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $dumpExe, 'opencode.exe') } finally { $zip.Dispose() }
+    $dumpHash = Digest $dumpZip
+    $phoneDist = Join-Path $phone 'dist'
+    Copy-Item -LiteralPath $dist -Destination $phoneDist -Recurse
+    Copy-Item -LiteralPath $dumpZip -Destination (Join-Path $phoneDist $x64) -Force
+    $phoneRoot = Join-Path $phone 'root with spaces'
+    $phoneConfig = Join-Path $phoneRoot 'home\config\opencode'
+    [void][IO.Directory]::CreateDirectory($phoneConfig)
+    [IO.File]::WriteAllText((Join-Path $phoneRoot 'home\phone.json'), '{"on":true}')
+    [IO.File]::WriteAllText((Join-Path $phoneConfig 'opencode.json'), '{}')
+    . (Join-Path $project 'app\secrets.ps1')
+    $phoneEnv = @{}
+    foreach ($name in 'BUDDY_HOME', 'BUDDY_RELEASE_BASE', 'BUDDY_TEST_SHORTCUT_DIR', 'BUDDY_TEST_OPENCODE_SHA256',
+        'BUDDY_TEST_BUDDY_SHA256', 'BUDDY_TEST_LAUNCH_FAIL', 'DUMP_PATH', 'BUDDY_TEST_SERVICE_FAIL',
+        'BUDDY_API_KEY', 'BUDDY_KEENABLE_KEY', 'OPENCODE_PASSWORD', 'OPENCODE_SERVER_TEST',
+        'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432') {
+        $phoneEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+    try {
+        Set-BuddyCredential $phoneConfig 'provider' 'phone-fixture-key'
+        Set-BuddyCredential $phoneConfig 'keenable' 'keen_phone_fixture'
+        $env:BUDDY_HOME = $phoneRoot
+        $env:BUDDY_RELEASE_BASE = $phoneDist
+        $env:BUDDY_TEST_SHORTCUT_DIR = Join-Path $phone 'shortcuts'
+        $env:BUDDY_TEST_OPENCODE_SHA256 = $dumpHash
+        $env:BUDDY_TEST_BUDDY_SHA256 = $null
+        $env:BUDDY_TEST_LAUNCH_FAIL = $null
+        $env:DUMP_PATH = Join-Path $phone 'env-dump.txt'
+        $env:BUDDY_TEST_SERVICE_FAIL = $null
+        $env:BUDDY_API_KEY = $null
+        $env:BUDDY_KEENABLE_KEY = $null
+        $env:OPENCODE_PASSWORD = 'leaked'
+        $env:OPENCODE_SERVER_TEST = 'leaked'
+        $env:PROCESSOR_ARCHITECTURE = 'AMD64'
+        $env:PROCESSOR_ARCHITEW6432 = $null
+        $out = Install 0 $started
+        $dump = [IO.File]::ReadAllText($env:DUMP_PATH)
+        Assert ($dump.Contains('ARGS=service start')) 'update with Phone buddy on restarts the service'
+        Assert ($dump.Contains('BUDDY_API_KEY=phone-fixture-key')) 'restarted phone service gets the stored provider key'
+        Assert ($dump.Contains('BUDDY_KEENABLE_KEY=keen_phone_fixture')) 'restarted phone service gets the stored search key'
+        Assert ($dump.Contains('OPENCODE_CONFIG_PROJECT_DISABLE=1') -and $dump.Contains('OPENCODE_DISABLE_CLAUDE_CODE=1') -and
+            $dump.Contains('OPENCODE_DISABLE_AUTOUPDATE=1') -and $dump.Contains('OPENCODE_DISABLE_FREE_MODELS=1')) 'restarted phone service gets the isolation flags'
+        Assert (-not $dump.Contains('OPENCODE_PASSWORD=leaked') -and -not $dump.Contains('OPENCODE_SERVER_TEST=leaked')) 'restarted phone service does not inherit caller OpenCode env'
+        Assert ($dump.Contains('XDG_CONFIG_HOME=' + (Join-Path $phoneRoot 'home\config'))) 'restarted phone service uses the buddy config folder'
+        $env:BUDDY_TEST_SERVICE_FAIL = '1'
+        $out = Install 0 'Could not restart Phone buddy automatically; open Phone buddy on your desktop if you need a new link.'
+        Write-Output 'PASS update restarts Phone buddy with keys, isolation flags, clean env and reports a failed service start'
+    } finally {
+        Remove-BuddyCredentials $phoneRoot
+        foreach ($name in $phoneEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $phoneEnv[$name], 'Process') }
+    }
     Write-Output "PASS PowerShell $($PSVersionTable.PSVersion)"
 } finally {
     foreach ($key in $variables) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }

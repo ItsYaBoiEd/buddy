@@ -266,7 +266,7 @@ def run(root, stub):
                     turns.append(["--continue", "What did you find?"])
                 for turn, args in enumerate(turns, 1):
                     start = len(stub.model_results)
-                    reply = subprocess.run([EXE, "run", "--server", server, *args], env=env, cwd=work,
+                    reply = subprocess.run([EXE, "run", "--server", server, "--auto", *args], env=env, cwd=work,
                                            capture_output=True, check=True, timeout=45)
                     delivered = stub.model_results[start:]
                     assert delivered and expected_url in json.dumps(delivered), f"{level} model did not receive {expected_url}"
