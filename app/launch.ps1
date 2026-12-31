@@ -13,6 +13,9 @@ if (Get-Command New-BuddyPrivateDirectory -ErrorAction SilentlyContinue) {
     New-BuddyPrivateDirectory ([IO.Path]::Combine($root, 'home'))
 }
 
+# After an update, bring the saved instructions and permission rules up to date.
+if (Get-Command Invoke-BuddyShippedRefresh -ErrorAction SilentlyContinue) { Invoke-BuddyShippedRefresh $root $PSScriptRoot }
+
 # One-time clickable welcome window on the first normal launch.
 $welcomePrompt = ''
 $welcomeFile = [IO.Path]::Combine($root, 'home', 'welcomed')
@@ -37,10 +40,10 @@ if (-not [IO.File]::Exists($welcomeFile) -and -not $env:BUDDY_TEST_CAPTURE -and 
             $title.Left = 18; $title.Top = 14; $title.Width = 450; $title.Height = 44
             $form.Controls.Add($title)
             $examples = @(
-                @('Summarize a page', 'Ask me for a link, then summarize that page.'),
-                @('Write an email', 'Help me write an email. Ask me who it is to and what it should say.'),
-                @('Explain something', 'Explain something simply. Ask me what I want explained.'),
-                @('Search free AI tools', 'Search for free AI tools for students and compare the top three.')
+                @('Sort out a messy folder', 'Turn a messy folder of mine into one tidy page. Tell me where to put the files so you can work on them, and ask what I want on the page. Then do it.'),
+                @('Make me a small program', 'Make me a small program. Ask me what it should do, then write it, run it and show me that it works.'),
+                @('Look something up', 'Look something up on the web for me. Ask me what, then answer with links to the pages you used.'),
+                @('Write an email', 'Help me write an email. Ask me who it is to and what it should say.')
             )
             $top = 62
             foreach ($example in $examples) {

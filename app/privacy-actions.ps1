@@ -171,7 +171,7 @@ function Invoke-BuddyExamplesAction {
     Write-Host "Starter prompts for $($case.name) - copy one into buddy:"
     foreach ($example in $case.examples) { Write-Host "  - $example" }
     Write-Host ''
-    Write-Host 'Try also: "Summarize this page: <link>" or "Help me plan my week".'
+    Write-Host 'Try also: "Sort the files in my work folder into one tidy page" or "Fix this script and prove it works: <file name>".'
     Write-Host 'Change what you mostly want help with in buddy --setup (Beginner setup asks again).'
 }
 

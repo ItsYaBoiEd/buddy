@@ -336,11 +336,7 @@ function Get-ProviderModels($Preset) {
 }
 
 function Get-LevelText([string]$Path) {
-    $text = [IO.File]::ReadAllText($Path)
-    if ($serverSetup) {
-        return $text.Replace('this PC', 'this server').Replace('your Windows account', 'your account on this server').Replace('this Windows account', 'this account')
-    }
-    return $text
+    return Get-BuddyLevelText $Path ([bool]$serverSetup)
 }
 
 function Save-File([string]$Path, [byte[]]$Bytes, [switch]$Private) {
@@ -398,13 +394,13 @@ function Install-BuddyCommandFiles {
 ---
 description: Show what buddy can do
 ---
-Without using any tools, reply in plain, friendly language with the things the user can do with buddy right now: ask anything and research with web search; summarize or draft text and emails; work with files in buddy's work folder within the chosen freedom level; switch models with /models; switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday (and /simple for shorter, plainer answers); get a new phone link from the Phone buddy desktop icon; and clear chats with buddy --clear-chats. Keep it under 12 lines and finish by asking what they would like to try.
+Without using any tools, reply in plain, friendly language with the things the user can do with buddy right now: hand over a whole job, such as turning a folder of files into one tidy page; write, fix and run small programs; look things up on the web with sources; write emails and explain things; set up check-ins that run on a schedule with buddy --schedule; all within the freedom level they chose, asking first where that level says so; switch models with /models; switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday (and /simple for shorter, plainer answers); get a new phone link from the Phone buddy desktop icon; and clear chats with buddy --clear-chats. Keep it under 12 lines and finish by asking what they would like to try.
 '@
     $startText = @'
 ---
 description: Get quick ideas to try
 ---
-Without using any tools, welcome the user to buddy in one friendly sentence, then list three simple things they can try right now with example messages: summarizing a page, drafting an email, and searching for something useful. Mention that they can switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday. Keep it under 9 lines.
+Without using any tools, welcome the user to buddy in one friendly sentence, then list three simple things they can try right now with example messages: sorting a folder of files into one tidy page, making or fixing a small program, and looking something up on the web. Mention that they can switch buddy's style anytime with /writer, /coder, /research, /learn or /everyday. Keep it under 9 lines.
 '@
     Save-File (Join-Path $commandsDir 'help.md') ($utf8.GetBytes($helpText))
     Save-File (Join-Path $commandsDir 'start.md') ($utf8.GetBytes($startText))

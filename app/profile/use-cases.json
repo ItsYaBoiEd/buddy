@@ -7,7 +7,7 @@
       "Help me write a polite email to my landlord about a broken boiler.",
       "Rewrite this message to sound clearer and friendlier: <paste your message>",
       "Write a short note to my neighbour asking them to keep the noise down after 10pm.",
-      "Check this paragraph for mistakes and explain the fixes simply: <paste your text>",
+      "Fix the mistakes in <file name> in my work folder, save a clean copy and list what you changed.",
       "Make a simple to-do list for a busy week with three priorities."
     ]
   },
@@ -31,32 +31,32 @@
       "Summarize this page and tell me the three most important points: <paste a link>",
       "Find two reliable sources that explain what happened in <topic> and compare them.",
       "Is this claim true? Check it and link a source: <paste the claim>",
-      "Find three free tools for <task> and compare what each is best at.",
+      "Find three free tools for <task>, compare them, and save a one-page table in my work folder.",
       "What are the main pros and cons of <option A> versus <option B> right now?"
     ]
   },
   {
     "id": "everyday",
     "name": "Everyday tasks",
-    "prompt": "The user mostly wants practical help with everyday tasks and decisions. Give simple, doable steps in plain language, ask only for the details you actually need, and keep answers short enough to follow on a phone. Offer a quick next step at the end.",
+    "prompt": "The user mostly wants practical help with everyday tasks and decisions. When you can do the task yourself, do it and hand over the result; otherwise give simple, doable steps in plain language, ask only for the details you actually need, and keep answers short enough to follow on a phone. Offer a quick next step at the end.",
     "examples": [
+      "Sort the receipts in my work folder into one page, with totals by month.",
       "Plan a cheap weeknight dinner using what I have: <list your ingredients>",
       "Write a polite message to reschedule an appointment.",
       "Explain how to back up the photos on my phone in simple steps.",
-      "Make a packing list for a weekend trip with hand luggage only.",
       "Summarize this page in plain English: <paste a link>"
     ]
   },
   {
     "id": "coding",
     "name": "Coding",
-    "prompt": "The user mostly wants help with coding and technical tasks. Explain errors and concepts in plain language first, then give small, runnable changes with short comments. Ask what language or tool they are using when it matters, and prefer simple safe defaults over clever tricks.",
+    "prompt": "The user mostly wants help with coding and technical tasks. Work in the actual files: read the code, make the smallest change that fixes it, run it, and show that it works. Explain errors and concepts in plain language, with short comments in the code. Ask what language or tool they are using when it matters, and prefer simple safe defaults over clever tricks.",
     "examples": [
       "Explain this error message in simple words and how to fix it: <paste the error>",
       "Write a small Python script that renames every photo in a folder to include its date.",
-      "Review this code for obvious bugs and explain each one simply: <paste code>",
+      "<file name> in my work folder gives the wrong answer. Fix it and prove it works.",
       "What is the difference between a list and a dictionary? Give a tiny example.",
-      "Help me set up a simple personal webpage step by step."
+      "Make me a simple personal webpage as one file I can open."
     ]
   }
 ]

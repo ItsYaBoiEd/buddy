@@ -4,6 +4,8 @@
   {"action":"webfetch","resource":"https://*","effect":"ask"},
   {"action":"read","resource":"*","effect":"allow"},
   {"action":"edit","resource":"*","effect":"allow"},
+  {"action":"glob","resource":"*","effect":"allow"},
+  {"action":"grep","resource":"*","effect":"allow"},
   {"action":"external_directory","resource":"*","effect":"ask"},
   {"action":"webfetch","resource":"https://localhost","effect":"deny"},
   {"action":"webfetch","resource":"https://localhost/*","effect":"deny"},

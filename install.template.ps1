@@ -69,12 +69,11 @@
             foreach ($name in $cleared) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
             foreach ($pair in $serverVars) { Remove-Item -LiteralPath ("Env:" + $pair[0]) -ErrorAction SilentlyContinue }
             if ($withSecrets) {
-                # The phone service needs the same decrypted key and isolation flags as a normal launch.
-                $secrets = Join-Path $rootPath 'app\secrets.ps1'
-                if ([IO.File]::Exists($secrets)) {
-                    . $secrets
-                    Import-BuddySecretsEnv (Join-Path $rootPath 'home\config\opencode')
-                }
+                # buddy's own phone start brings this version's instructions and rules in first, then adds the
+                # decrypted key. It runs in a child because Windows' default policy refuses script files here.
+                $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+                & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rootPath 'app\phone.ps1') -Root $rootPath -Start 2>$null | Out-Null
+                return $LASTEXITCODE
             }
             & $exe @serviceArgs 2>$null | Out-Null
             return $LASTEXITCODE

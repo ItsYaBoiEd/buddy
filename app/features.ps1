@@ -98,7 +98,7 @@ function Get-BuddyUseCases([string]$AppDir) {
         $cases = @([pscustomobject]@{
             id = 'everyday'; name = 'Everyday tasks'
             prompt = 'Help with everyday tasks in plain language, giving simple doable steps.'
-            examples = @('Summarize this page: <paste a link>', 'Help me write a short email.', 'Explain something simply: <topic>')
+            examples = @('Sort the files in my work folder into one tidy page.', 'Help me write a short email.', 'Explain something simply: <topic>')
         })
     }
     return $cases

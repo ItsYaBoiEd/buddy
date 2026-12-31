@@ -112,6 +112,8 @@ switch ($actionName) {
     'retention' {
         $stage = ([string]$Extra).ToLowerInvariant()
         if ($stage -notin 'before', 'after') { $stage = 'before' }
+        # On Linux and macOS this runs before every launch, so an update's instructions arrive here.
+        if ($stage -eq 'before') { Invoke-BuddyShippedRefresh $root $PSScriptRoot }
         Invoke-BuddyRetention -Root $root -Stage $stage
     }
     'show' {

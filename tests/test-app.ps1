@@ -34,7 +34,7 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'openrouter.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'menu.ps1', 'schedule.ps1', 'hub.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'personality.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'openrouter.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'menu.ps1', 'schedule.ps1', 'refresh.ps1', 'hub.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'personality.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
@@ -110,7 +110,7 @@ function Check-SkipSetup {
     Assert ($text.Contains('Free tiers are limited: heavy use will hit limits.')) 'free-tier reality check appears before the menu'
     Assert ($text.Contains("8 Skip for now (I don't have a key yet") -and -not $text.Contains('Refuseless')) 'skip option appears in the service menu without the removed paid preset'
     Assert ($text.Contains('Chat history is saved on this computer so you can come back to it.') -and $text.Contains('Start Phone buddy automatically when you sign in to Windows?')) 'setup asks about history retention and phone at login'
-    Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('If your phone stops working, just double-click the Phone buddy icon on your desktop for a fresh link.') -and $text.Contains('Starter prompts for Everyday tasks - copy one into buddy:') -and $text.Contains('Plan a cheap weeknight dinner using what I have: <list your ingredients>') -and $text.Contains('Long chats: buddy compacts automatically so they keep working.') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
+    Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "sort the files in my work folder into one page", "make me a small program that renames my photos", or "look this up and link your sources".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('If your phone stops working, just double-click the Phone buddy icon on your desktop for a fresh link.') -and $text.Contains('Starter prompts for Everyday tasks - copy one into buddy:') -and $text.Contains('Plan a cheap weeknight dinner using what I have: <list your ingredients>') -and $text.Contains('Long chats: buddy compacts automatically so they keep working.') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
     Write-Output 'PASS skip for now writes starter config without contacting a provider and prints the beginner guidance.'
 }
 
@@ -1238,7 +1238,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.16.6') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.16.7') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -1246,7 +1246,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.6')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.7')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -1402,6 +1402,54 @@ try {
     $env:BUDDY_TEST_STARTUP_DIR = $null
     Write-Output 'PASS tray status reports phone on/off from the service port and tray on/off manages the sign-in shortcut.'
 
+    # An update must reach the saved instructions and rules, and must not touch a person's own edits.
+    $refreshApp = Install-App 'refresh after update'
+    $refreshRoot = $env:BUDDY_HOME
+    $refreshProfile = Join-Path $refreshApp 'profile'
+    foreach ($name in 'AGENTS.md', 'shipped.json', 'levels\ask.md', 'levels\chat.md', 'levels\full.md') { [IO.File]::Copy((Join-Path $app "profile\$name"), (Join-Path $refreshProfile $name), $true) }
+    $refreshConfig = [IO.Path]::Combine($refreshRoot, 'home', 'config', 'opencode')
+    $null = [IO.Directory]::CreateDirectory($refreshConfig)
+    $refreshFile = Join-Path $refreshConfig 'opencode.json'
+    $newRules = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $app 'profile\levels\ask.json')))
+    $oldRules = @($newRules | Where-Object { $_.action -notin 'glob', 'grep' })
+    $setRefresh = {
+        param([string]$Level, $Rules, [string]$LevelText)
+        [IO.File]::WriteAllText((Join-Path $refreshRoot 'home\buddy-settings.json'), (ConvertTo-Json ([ordered]@{ level = $Level; tools = $true })), $utf8)
+        [IO.File]::WriteAllText($refreshFile, (ConvertTo-Json ([ordered]@{ model = 'buddy/chat'; providers = @{ buddy = @{ models = @{ chat = @{ limit = @{ context = 7 } } } } }; permissions = @($Rules); instructions = @('level.md', 'mine.md') }) -Depth 10), $utf8)
+        [IO.File]::WriteAllText((Join-Path $refreshConfig 'level.md'), $LevelText, $utf8)
+    }
+    $askText = [IO.File]::ReadAllText((Join-Path $app 'profile\levels\ask.md'))
+    $oldAsk = $askText -replace ' Each of those questions interrupts.*?check files\.', ''
+    Assert ((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $app 'profile\shipped.json')))).'level.md:ask' -ccontains (Get-BuddyTextHash $oldAsk)) 'the released Ask first text is a known shipped version'
+    & $setRefresh 'ask' $oldRules $oldAsk
+    $agentsFile = Join-Path $refreshConfig 'AGENTS.md'
+    [IO.File]::WriteAllText($agentsFile, 'My own rules: always answer in rhyme.', $utf8)
+    Assert (Update-BuddyShippedInstructions $refreshRoot $refreshApp) 'a released Ask first setup is refreshed'
+    $after = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($refreshFile))
+    Assert ((Get-BuddyRulesHash $after.permissions) -ceq (Get-BuddyRulesHash $newRules)) 'refresh writes the new Ask first rules'
+    Assert ($after.model -ceq 'buddy/chat' -and $after.providers.buddy.models.chat.limit.context -eq 7 -and ($after.instructions -join ',') -ceq 'level.md,mine.md') 'refresh keeps the rest of the config'
+    Assert ([IO.File]::ReadAllText((Join-Path $refreshConfig 'level.md')) -ceq $askText) 'refresh writes the new Ask first text'
+    Assert ([IO.File]::ReadAllText($agentsFile) -ceq 'My own rules: always answer in rhyme.') 'refresh keeps instructions the person wrote'
+    Assert (-not (Update-BuddyShippedInstructions $refreshRoot $refreshApp)) 'a second refresh changes nothing'
+
+    # A later update is recognised from buddy's own record, without a new entry in shipped.json.
+    [IO.File]::Copy((Join-Path $app 'profile\AGENTS.md'), $agentsFile, $true)
+    $null = Update-BuddyShippedInstructions $refreshRoot $refreshApp
+    [IO.File]::WriteAllText((Join-Path $refreshProfile 'AGENTS.md'), "Next version.`n", $utf8)
+    Assert (Update-BuddyShippedInstructions $refreshRoot $refreshApp) 'the next version replaces the copy buddy wrote'
+    Assert ([IO.File]::ReadAllText($agentsFile) -ceq "Next version.`n") 'the next version is in use'
+
+    # Rules a person changed stay, and rules of one level never become those of another.
+    $ownRules = @($oldRules) + [pscustomobject]@{ action = 'shell'; resource = 'git status'; effect = 'allow' }
+    foreach ($case in @(@{ Level = 'ask'; Rules = $ownRules; Label = 'own rules' }, @{ Level = 'full'; Rules = $oldRules; Label = 'rules of another level' })) {
+        & $setRefresh $case.Level $case.Rules 'My own level text.'
+        $beforeText = [IO.File]::ReadAllText($refreshFile)
+        Assert (-not (Update-BuddyShippedInstructions $refreshRoot $refreshApp)) "$($case.Label) report no refresh"
+        Assert ([IO.File]::ReadAllText($refreshFile) -ceq $beforeText) "$($case.Label) stay as they are"
+        Assert ([IO.File]::ReadAllText((Join-Path $refreshConfig 'level.md')) -ceq 'My own level text.') "$($case.Label): own level text stays"
+    }
+    Write-Output 'PASS an update refreshes the instructions and rules buddy wrote, keeps the person''s own, and never changes the freedom level.'
+
     $shortcutDir = Join-Path $temp 'shortcuts'
     $null = [IO.Directory]::CreateDirectory($shortcutDir)
     $startupUninstall = Join-Path $temp 'startup-uninstall'
@@ -1535,7 +1583,7 @@ try {
     $privateUrls += 'https://[::*', 'https://[0:*', 'https://[f*', 'https://[F*'
     $expectedRules = @{
         chat = '*:*:deny|websearch:*:ask|webfetch:https://*:ask'
-        ask = '*:*:ask|websearch:*:ask|webfetch:https://*:ask|read:*:allow|edit:*:allow|external_directory:*:ask'
+        ask = '*:*:ask|websearch:*:ask|webfetch:https://*:ask|read:*:allow|edit:*:allow|glob:*:allow|grep:*:allow|external_directory:*:ask'
         full = '*:*:allow'
     }
     foreach ($level in 'chat', 'ask') {

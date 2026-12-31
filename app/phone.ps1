@@ -91,6 +91,9 @@ foreach ($dir in $configDir, $env:XDG_DATA_HOME, $env:XDG_CACHE_HOME, $env:XDG_S
     if ($dir) { New-BuddyPrivateDirectory $dir }
 }
 Import-BuddySecretsEnv $configDir
+# The phone may start before any window is opened after an update.
+. (Join-Path $PSScriptRoot 'chatstore.ps1')
+Invoke-BuddyShippedRefresh $root $PSScriptRoot
 Set-Location -LiteralPath $workDir
 $env:PWD = $workDir
 

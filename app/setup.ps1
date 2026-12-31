@@ -458,7 +458,7 @@ try {
             Write-Host "Switched to $Provider - model $Model."
         } else {
             if ($skipped) { Write-Host 'No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.' }
-            Write-Host 'What now: type anything to start, or ask "what can I do?" for ideas. Try "summarize this page", "help me write an email", or "find free AI tools".'
+            Write-Host 'What now: type anything to start, or ask "what can I do?" for ideas. Try "sort the files in my work folder into one page", "make me a small program that renames my photos", or "look this up and link your sources".'
             Write-Host 'Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.'
             if ($serverSetup) {
                 Write-Host 'If your phone stops working, run buddy --phone on this server for a fresh link. Keep this server on and online while you use your phone.'

@@ -3,6 +3,7 @@
 . (Join-Path $PSScriptRoot 'logging.ps1')
 . (Join-Path $PSScriptRoot 'features.ps1')
 . (Join-Path $PSScriptRoot 'schedule.ps1')
+. (Join-Path $PSScriptRoot 'refresh.ps1')
 
 function Get-BuddyRoot([string]$Root) {
     if ($Root) { return [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') }
@@ -168,7 +169,7 @@ function Invoke-BuddyOpenCode([string]$Root, [string[]]$Arguments) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.16.6'
+    return '0.16.7'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {

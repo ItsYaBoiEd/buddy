@@ -397,6 +397,8 @@ class P {
             string k = (string)e.Key;
             if (k.StartsWith("BUDDY") || k.StartsWith("OPENCODE") || k.StartsWith("XDG_") || k == "TEMP" || k == "TMP") sb.AppendLine(k + "=" + e.Value);
         }
+        string config = Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") ?? "", "opencode", "opencode.json");
+        sb.AppendLine("NEW_RULES=" + (File.Exists(config) && File.ReadAllText(config).Contains("glob")));
         File.AppendAllText(Environment.GetEnvironmentVariable("DUMP_PATH"), sb.ToString() + "\n---\n");
         if (Environment.GetEnvironmentVariable("BUDDY_TEST_SERVICE_FAIL") == "1" && a.Length > 1 && a[0] == "service" && a[1] == "start") return 1;
         return 0;
@@ -421,7 +423,20 @@ class P {
     $phoneConfig = Join-Path $phoneRoot 'home\config\opencode'
     [void][IO.Directory]::CreateDirectory($phoneConfig)
     [IO.File]::WriteAllText((Join-Path $phoneRoot 'home\phone.json'), '{"on":true}')
-    [IO.File]::WriteAllText((Join-Path $phoneConfig 'opencode.json'), '{}')
+    # An Ask first setup as an earlier release wrote it, updated by a payload with buddy's real scripts.
+    $oldRules = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $project 'app\profile\levels\ask.json')))) | Where-Object { $_.action -notin 'glob', 'grep' })
+    [IO.File]::WriteAllText((Join-Path $phoneConfig 'opencode.json'), (ConvertTo-Json @{ model = 'buddy/chat'; permissions = $oldRules } -Depth 5))
+    [IO.File]::WriteAllText((Join-Path $phoneRoot 'home\buddy-settings.json'), '{"level":"ask","tools":true}')
+    $phonePayload = @(Get-ChildItem -LiteralPath $phoneDist -Filter 'buddy-*.zip')[0].FullName
+    $zip = [IO.Compression.ZipFile]::Open($phonePayload, 'Update')
+    try {
+        foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $project 'app') -Filter *.ps1) + @(Get-ChildItem -LiteralPath (Join-Path $project 'app\profile') -File -Recurse)) {
+            $entry = 'app/' + $file.FullName.Substring((Join-Path $project 'app').Length + 1).Replace('\', '/')
+            $known = $zip.GetEntry($entry)
+            if ($known) { $known.Delete() }
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entry)
+        }
+    } finally { $zip.Dispose() }
     . (Join-Path $project 'app\secrets.ps1')
     $phoneEnv = @{}
     foreach ($name in 'BUDDY_HOME', 'BUDDY_RELEASE_BASE', 'BUDDY_TEST_SHORTCUT_DIR', 'BUDDY_TEST_OPENCODE_SHA256',
@@ -437,7 +452,7 @@ class P {
         $env:BUDDY_RELEASE_BASE = $phoneDist
         $env:BUDDY_TEST_SHORTCUT_DIR = Join-Path $phone 'shortcuts'
         $env:BUDDY_TEST_OPENCODE_SHA256 = $dumpHash
-        $env:BUDDY_TEST_BUDDY_SHA256 = $null
+        $env:BUDDY_TEST_BUDDY_SHA256 = Digest $phonePayload
         $env:BUDDY_TEST_LAUNCH_FAIL = $null
         $env:DUMP_PATH = Join-Path $phone 'env-dump.txt'
         $env:BUDDY_TEST_SERVICE_FAIL = $null
@@ -447,8 +462,12 @@ class P {
         $env:OPENCODE_SERVER_TEST = 'leaked'
         $env:PROCESSOR_ARCHITECTURE = 'AMD64'
         $env:PROCESSOR_ARCHITEW6432 = $null
-        $out = Install 0 $started
+        # Pasted into a window with Windows' default policy, which refuses script files.
+        $pasted = "Invoke-Expression ([IO.File]::ReadAllText('$((Join-Path $phoneDist 'install.ps1').Replace("'", "''"))'))"
+        $out = Run-Child @('-NoProfile', '-ExecutionPolicy', 'Restricted', '-Command', $pasted) 0 $started
+        Assert (-not (($out -join "`n").Contains('Could not restart Phone buddy'))) 'phone restarts under the default script policy'
         $dump = [IO.File]::ReadAllText($env:DUMP_PATH)
+        Assert ($dump.Contains('NEW_RULES=True') -and -not $dump.Contains('NEW_RULES=False')) 'the phone service starts with the new rules'
         Assert ($dump.Contains('ARGS=service start')) 'update with Phone buddy on restarts the service'
         Assert ($dump.Contains('BUDDY_API_KEY=phone-fixture-key')) 'restarted phone service gets the stored provider key'
         Assert ($dump.Contains('BUDDY_KEENABLE_KEY=keen_phone_fixture')) 'restarted phone service gets the stored search key'
@@ -458,7 +477,7 @@ class P {
         Assert ($dump.Contains('XDG_CONFIG_HOME=' + (Join-Path $phoneRoot 'home\config'))) 'restarted phone service uses the buddy config folder'
         $env:BUDDY_TEST_SERVICE_FAIL = '1'
         $out = Install 0 'Could not restart Phone buddy automatically; open Phone buddy on your desktop if you need a new link.'
-        Write-Output 'PASS update restarts Phone buddy with keys, isolation flags, clean env and reports a failed service start'
+        Write-Output 'PASS update restarts Phone buddy under the default script policy with the new rules, keys, isolation flags, clean env and reports a failed service start'
     } finally {
         Remove-BuddyCredentials $phoneRoot
         foreach ($name in $phoneEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $phoneEnv[$name], 'Process') }
