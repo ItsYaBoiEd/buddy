@@ -250,7 +250,7 @@ function Show-BuddyHubHome {
         }
         if ($Message) { $rows.Add((New-BuddyHubFullRow ("  " + $Message) $layout $script:HubPalette.Green)) }
     }
-    Show-BuddyHubScreen "BUDDY HUB   ·   $version" 'friendly AI on your PC and phone' $rows.ToArray()
+    Show-BuddyHubScreen "BUDDY HUB   ·   $version" 'AI agent on your PC and phone' $rows.ToArray()
 }
 function Show-BuddyHubSettings {
     param($Edit, [int]$Selected, [string]$Message = '')

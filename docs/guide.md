@@ -20,7 +20,7 @@ No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
 
 Your PC has to be on, awake and online while you use buddy from your phone. Your phone and your PC talk to the same buddy, so chats and settings are shared.
 
-## Install (macOS) - beta
+## Install (macOS)
 
 Works on Apple Silicon and Intel Macs. Open **Terminal** and paste:
 
@@ -28,7 +28,7 @@ Works on Apple Silicon and Intel Macs. Open **Terminal** and paste:
 curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | /bin/bash
 ```
 
-macOS support is **beta**: the installer is tested on macOS CI with `/bin/bash` and a bare system PATH, but the full buddy runtime flow (setup, phone pairing, chatting) has not yet been run end-to-end on a real Mac. It installs to `~/.local/share/buddy` and links `buddy` at `~/.local/bin/buddy` (add `~/.local/bin` to your PATH, or run `~/.local/bin/buddy`, if the command is not found). Your AI key and search key are saved as private `chmod 600` files, like Linux. The tray icon, desktop shortcuts and start at login are off on macOS; run buddy from Terminal. Phone buddy works as on Windows (keep the Mac awake and online while using it from your phone).
+Every release is installed on GitHub's own Macs, Apple Silicon and Intel: buddy has to start there, answer a typed message, run its phone service and uninstall cleanly. Nobody has yet paired a phone with a Mac or answered setup's questions on one by hand; if something goes wrong there, tell us in the [DevHub Discord](https://discord.gg/3uSVKsGfNF). It installs to `~/.local/share/buddy` and links `buddy` at `~/.local/bin/buddy` (add `~/.local/bin` to your PATH, or run `~/.local/bin/buddy`, if the command is not found). Your AI key and search key are saved as private `chmod 600` files, like Linux. The tray icon, desktop shortcuts and start at login are off on macOS; run buddy from Terminal. Phone buddy works as on Windows (keep the Mac awake and online while using it from your phone).
 
 ## Before you start (the short rundown)
 

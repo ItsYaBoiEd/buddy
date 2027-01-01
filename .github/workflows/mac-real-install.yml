@@ -1,0 +1,44 @@
+name: macOS real install
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  push:
+    paths:
+      - .github/workflows/mac-real-install.yml
+      - tests/test-mac-real.sh
+      - tests/fixtures/chat-stub.py
+      - install.template.sh
+      - app/buddy.sh
+      - app/setup.ps1
+      - app/phone.ps1
+      - app/launch.ps1
+  pull_request:
+    paths:
+      - .github/workflows/mac-real-install.yml
+      - tests/test-mac-real.sh
+      - tests/fixtures/chat-stub.py
+      - install.template.sh
+      - app/buddy.sh
+      - app/setup.ps1
+      - app/phone.ps1
+      - app/launch.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  mac-real-install:
+    name: macOS real install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Real install and start checks
+        shell: bash
+        run: /bin/bash tests/test-mac-real.sh

@@ -3,13 +3,23 @@
 [![CI](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml/badge.svg)](https://github.com/ItsYaBoiEd/buddy/actions/workflows/ci.yml)
 
 <p><picture>
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/whole-job-phone.avif">
+  <source type="image/avif" srcset="docs/loops/whole-job.avif">
+  <img src="docs/loops/whole-job.png" alt="buddy reads a messy folder of nine files, skips the copy and the to-do note, and makes one page with totals by month" width="100%">
+</picture></p>
+
+**buddy is an AI agent that does the work, on your own PC and from your phone.** Give it a job in plain words. It opens
+your files, writes and fixes code, runs it, looks things up on the web, and hands you the finished thing. Above, a real
+run: nine messy files into one page with the right totals, in 36 seconds.
+
+It is built on [OpenCode](https://opencode.ai), the open-source coding agent, and it talks the way you like, from a
+friend of a friend to a brother from another mother:
+
+<p><picture>
   <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/bro-levels-phone.avif">
   <source type="image/avif" srcset="docs/loops/bro-levels.avif">
   <img src="docs/loops/bro-levels.png" alt="buddy answers the same question at all five bro levels, from a friend of a friend to a brother from another mother" width="100%">
 </picture></p>
-
-**buddy is an AI agent that does the work, on your own PC and from your phone.** Give it a job in plain words. It opens
-your files, writes and fixes code, runs it, looks things up on the web, and hands you the finished thing.
 
 ## Install
 
@@ -26,19 +36,11 @@ irm https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.ps1 | i
 ```
 
 Answer a few questions and buddy opens. You need a key from an AI provider; several have a free tier, and setup helps you
-get one. No admin rights needed. On [a Mac (beta)](docs/guide.md#install-macos---beta) or
+get one. No admin rights needed. On [a Mac](docs/guide.md#install-macos) or
 [Linux](docs/guide.md#buddy-on-an-always-on-server) it is one line too. By installing you accept the
 [no-liability notice](#use-at-your-own-risk) below.
 
 ## What it does
-
-**Whole jobs.** A real run: nine messy files into one page with the right totals, in 36 seconds.
-
-<p><picture>
-  <source media="(max-width: 600px)" type="image/avif" srcset="docs/loops/whole-job-phone.avif">
-  <source type="image/avif" srcset="docs/loops/whole-job.avif">
-  <img src="docs/loops/whole-job.png" alt="buddy reads a messy folder of nine files, skips the copy and the to-do note, and makes one page with totals by month" width="100%">
-</picture></p>
 
 **Code.** A real run: it found the mistake, fixed one line, asked before running it, and proved it.
 
@@ -48,8 +50,7 @@ get one. No admin rights needed. On [a Mac (beta)](docs/guide.md#install-macos--
   <img src="docs/loops/fixes-code.png" alt="buddy finds the wrong line in a script, fixes it, asks before running it, then checks four bills that all come out right" width="100%">
 </picture></p>
 
-It also searches the web with links to its sources, runs jobs [on a schedule](docs/guide.md#scheduled-check-ins), and
-talks the way you like, up to bro level five.
+It also searches the web with links to its sources and runs jobs [on a schedule](docs/guide.md#scheduled-check-ins).
 
 ## It asks first
 
