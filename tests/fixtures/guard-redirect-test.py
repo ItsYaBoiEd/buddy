@@ -154,15 +154,18 @@ def run_case(temp_root, level, stub_origin, proxy_origin, proxy, target, stub):
     target.hits.clear()
     stub.tool_results = []
     stub.url = INITIAL_URL
+    # "run" reads piped input to its end before it does anything, so never hand it the caller's.
     process = subprocess.run(
         [str(EXE), "run", "--standalone", "--format", "json", "--auto", "fetch the page"],
-        cwd=root / "work", env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+        cwd=root / "work", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
     )
     result = str(stub.tool_results[-1]) if stub.tool_results else ""
     return process.returncode, process.stdout + process.stderr, result, list(proxy.hits), list(target.hits)
 
 
 def main():
+    # Windows scans a freshly unpacked runtime on its first start, which takes longer than a run is allowed here.
+    subprocess.run([str(EXE), "--version"], check=True, stdout=subprocess.DEVNULL, timeout=600)
     target = ThreadingHTTPServer(("127.0.0.1", 0), Target)
     target.hits = []
     threading.Thread(target=target.serve_forever, daemon=True).start()

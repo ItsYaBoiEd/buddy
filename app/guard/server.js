@@ -254,7 +254,7 @@ async function hasZeroTtl(host) {
   }
 }
 
-async function resolveHostnames(host) {
+async function lookUpHost(host) {
   if (isIP(host)) return { addresses: [host], zeroTtl: false }
   try {
     const records = await withTimeout(dns.lookup(host, { all: true, verbatim: true }), DNS_TIMEOUT_MS)
@@ -265,6 +265,16 @@ async function resolveHostnames(host) {
     logBuddy("DEBUG", `buddy guard resolving ${host}`, error)
     return { addresses: [], zeroTtl: false }
   }
+}
+
+async function resolveHostnames(host) {
+  const first = await lookUpHost(host)
+  if (!first.zeroTtl) return first
+  // A resolver's cached answer reads as zero in its last second, which any ordinary site can hit. Look again
+  // once it has expired: a host that really uses zero still does.
+  await new Promise((resolve) => setTimeout(resolve, 1100))
+  const second = await lookUpHost(host)
+  return { addresses: [...new Set([...first.addresses, ...second.addresses])], zeroTtl: second.zeroTtl }
 }
 
 export async function blockedWebfetchReason(urlText) {

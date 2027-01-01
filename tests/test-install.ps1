@@ -43,6 +43,7 @@ function Run-Child([string[]] $arguments, [int] $code, [string] $line) {
     # Windows PowerShell wraps redirected native stderr in ErrorRecord.
     $ErrorActionPreference = 'Continue'
     $output = @(& $hostExe @arguments 2>&1 | ForEach-Object { "$_".Replace('\', '/') })
+    $script:childOutput = $output -join ' | '
     Assert ($LASTEXITCODE -eq $code -and $output -ccontains $line) (
         "Expected exit $code and '$line', got exit $LASTEXITCODE and [$($output -join ' | ')].")
 }
@@ -391,6 +392,9 @@ using System.IO;
 using System.Text;
 class P {
     static int Main(string[] a) {
+        string pidFile = Environment.GetEnvironmentVariable("DUMP_PATH") + ".pid";
+        // The real service keeps running after "service start" and keeps every handle it was given.
+        if (a.Length > 0 && a[0] == "serve") { System.Threading.Thread.Sleep(60000); return 0; }
         var sb = new StringBuilder();
         sb.AppendLine("ARGS=" + string.Join(" ", a));
         foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) {
@@ -401,6 +405,15 @@ class P {
         sb.AppendLine("NEW_RULES=" + (File.Exists(config) && File.ReadAllText(config).Contains("glob")));
         File.AppendAllText(Environment.GetEnvironmentVariable("DUMP_PATH"), sb.ToString() + "\n---\n");
         if (Environment.GetEnvironmentVariable("BUDDY_TEST_SERVICE_FAIL") == "1" && a.Length > 1 && a[0] == "service" && a[1] == "start") return 1;
+        if (a.Length > 1 && a[0] == "service" && a[1] == "start") {
+            var info = new System.Diagnostics.ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, "serve --service");
+            info.UseShellExecute = false;
+            File.WriteAllText(pidFile, System.Diagnostics.Process.Start(info).Id.ToString());
+        }
+        if (a.Length > 1 && a[0] == "service" && a[1] == "stop" && File.Exists(pidFile)) {
+            try { System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(pidFile))).Kill(); } catch (ArgumentException) { }
+            File.Delete(pidFile);
+        }
         return 0;
     }
 }
@@ -464,8 +477,12 @@ class P {
         $env:PROCESSOR_ARCHITEW6432 = $null
         # Pasted into a window with Windows' default policy, which refuses script files.
         $pasted = "Invoke-Expression ([IO.File]::ReadAllText('$((Join-Path $phoneDist 'install.ps1').Replace("'", "''"))'))"
-        $out = Run-Child @('-NoProfile', '-ExecutionPolicy', 'Restricted', '-Command', $pasted) 0 $started
-        Assert (-not (($out -join "`n").Contains('Could not restart Phone buddy'))) 'phone restarts under the default script policy'
+        Run-Child @('-NoProfile', '-ExecutionPolicy', 'Restricted', '-Command', $pasted) 0 $started
+        $log = Join-Path $phoneRoot 'home\logs\buddy.log'
+        Assert (-not $childOutput.Contains('Could not restart Phone buddy')) "phone restarts under the default script policy: service command reached $([IO.File]::Exists($env:DUMP_PATH)), [$childOutput] $(if ([IO.File]::Exists($log)) { [IO.File]::ReadAllText($log) })"
+        $servicePid = [int][IO.File]::ReadAllText("$env:DUMP_PATH.pid")
+        Assert ($null -ne (Get-Process -Id $servicePid -ErrorAction SilentlyContinue)) 'the update finishes while the restarted phone service keeps running'
+        Write-Output 'PASS update finishes while the restarted phone service keeps running'
         $dump = [IO.File]::ReadAllText($env:DUMP_PATH)
         Assert ($dump.Contains('NEW_RULES=True') -and -not $dump.Contains('NEW_RULES=False')) 'the phone service starts with the new rules'
         Assert ($dump.Contains('ARGS=service start')) 'update with Phone buddy on restarts the service'
@@ -476,9 +493,12 @@ class P {
         Assert (-not $dump.Contains('OPENCODE_PASSWORD=leaked') -and -not $dump.Contains('OPENCODE_SERVER_TEST=leaked')) 'restarted phone service does not inherit caller OpenCode env'
         Assert ($dump.Contains('XDG_CONFIG_HOME=' + (Join-Path $phoneRoot 'home\config'))) 'restarted phone service uses the buddy config folder'
         $env:BUDDY_TEST_SERVICE_FAIL = '1'
-        $out = Install 0 'Could not restart Phone buddy automatically; open Phone buddy on your desktop if you need a new link.'
+        Install 0 'Could not restart Phone buddy automatically; open Phone buddy on your desktop if you need a new link.'
         Write-Output 'PASS update restarts Phone buddy under the default script policy with the new rules, keys, isolation flags, clean env and reports a failed service start'
     } finally {
+        if ([IO.File]::Exists("$env:DUMP_PATH.pid")) {
+            Stop-Process -Id ([int][IO.File]::ReadAllText("$env:DUMP_PATH.pid")) -Force -ErrorAction SilentlyContinue
+        }
         Remove-BuddyCredentials $phoneRoot
         foreach ($name in $phoneEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $phoneEnv[$name], 'Process') }
     }

@@ -72,8 +72,15 @@
                 # buddy's own phone start brings this version's instructions and rules in first, then adds the
                 # decrypted key. It runs in a child because Windows' default policy refuses script files here.
                 $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-                & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $rootPath 'app\phone.ps1') -Root $rootPath -Start 2>$null | Out-Null
-                return $LASTEXITCODE
+                # No pipe here: the service keeps every handle it is given for as long as it runs, so a piped call
+                # would never end.
+                $start = New-Object Diagnostics.ProcessStartInfo $shell
+                $start.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Root "{1}" -Start' -f (Join-Path $rootPath 'app\phone.ps1'), ($rootPath -replace '(\\+)$', '$1$1')
+                $start.UseShellExecute = $true
+                $start.WindowStyle = 'Hidden'
+                $child = [Diagnostics.Process]::Start($start)
+                if (!$child.WaitForExit(120000)) { return -1 }
+                return $child.ExitCode
             }
             & $exe @serviceArgs 2>$null | Out-Null
             return $LASTEXITCODE

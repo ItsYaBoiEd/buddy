@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import dnsPromises from "node:dns/promises"
 import { createServer } from "node:http"
+import { syncBuiltinESMExports } from "node:module"
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -383,6 +385,31 @@ async function guardTest() {
     assert.equal(guard.dnsRecordsHaveZeroTtl([{ type: "CNAME", value: "x.example", ttl: 59 }]), false)
     assert.equal(guard.dnsRecordsHaveZeroTtl([{ address: "8.8.8.8", ttl: 60 }]), false)
     assert.equal(guard.dnsRecordsHaveZeroTtl([{ address: "8.8.8.8", ttl: 300 }, {}]), false)
+    // A cached answer in its last second reads as zero once; a host that really uses zero still does a second later.
+    const realDns = { ...dnsPromises }
+    const fakeDns = (answers) => {
+      let lookups = 0
+      const now = () => answers[Math.min(Math.max(lookups, 1), answers.length) - 1]
+      const none = async () => []
+      Object.assign(dnsPromises, {
+        lookup: async () => { lookups++; return [{ address: now().address, family: 4 }] },
+        resolve4: async () => [now()], resolve6: none, resolveAny: none, resolveCname: none,
+      })
+      syncBuiltinESMExports()
+    }
+    try {
+      fakeDns([{ address: "8.8.8.8", ttl: 0 }, { address: "8.8.8.8", ttl: 60 }])
+      assert.equal(await guard.blockedWebfetchReason("https://last-second.example/"), "", "an address record in its last second should not be blocked")
+      fakeDns([{ address: "8.8.8.8", ttl: 0 }])
+      assert.match(await guard.blockedWebfetchReason("https://always-zero.example/"), /zero DNS time-to-live/)
+      fakeDns([{ address: "8.8.8.8", ttl: 0 }, { address: "127.0.0.1", ttl: 60 }])
+      assert.match(await guard.blockedWebfetchReason("https://turns-local.example/"), /local or private/)
+      fakeDns([{ address: "127.0.0.1", ttl: 0 }, { address: "8.8.8.8", ttl: 60 }])
+      assert.match(await guard.blockedWebfetchReason("https://was-local.example/"), /local or private/)
+    } finally {
+      Object.assign(dnsPromises, realDns)
+      syncBuiltinESMExports()
+    }
     let hook
     let toolHook
     const ctx = {
