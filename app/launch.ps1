@@ -15,6 +15,7 @@ if (Get-Command New-BuddyPrivateDirectory -ErrorAction SilentlyContinue) {
 
 # After an update, bring the saved instructions and permission rules up to date.
 if (Get-Command Invoke-BuddyShippedRefresh -ErrorAction SilentlyContinue) { Invoke-BuddyShippedRefresh $root $PSScriptRoot }
+Set-BuddyOpenCodeEnvironment $root
 
 # One-time clickable welcome window on the first normal launch.
 $welcomePrompt = ''
@@ -99,11 +100,15 @@ if ([IO.File]::Exists($chatStore)) {
 
 Set-Location -LiteralPath $work
 $env:PWD = $work
+if (Get-Command Show-BuddyFirstStartMessage -ErrorAction SilentlyContinue) { Show-BuddyFirstStartMessage -Root $root }
 $saved = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 $list = & $exe session list 2>$null
 $listCode = $LASTEXITCODE
 $ErrorActionPreference = $saved
+try { Sync-BuddyFreeModel -Root $root -AppDir $PSScriptRoot } catch {
+    Write-BuddyCatch -Context 'syncing the free OpenCode model before launch' -ErrorRecord $_ -Root $root
+}
 $continue = @()
 if ($listCode -eq 0 -and (($list -join "`n") -cmatch '(?m)^ses_')) { $continue = @('--continue') }
 $ErrorActionPreference = 'Continue'

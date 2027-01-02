@@ -1,7 +1,9 @@
 # Personas, notes, styles, compaction settings and local status helpers.
 if (-not (Get-Command New-BuddyPrivateDirectory -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'logging.ps1') }
+if (-not (Get-Command Sync-BuddyFreeModel -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'freemodel.ps1') }
 
 function Get-BuddyModelLabel([string]$BaseUrl) {
+    if ($BaseUrl -match '(?i)^opencode$') { return 'Free, no account and no key' }
     if ($BaseUrl -match '(?i)openrouter\.ai') { return 'Fast & free (OpenRouter) - picks a free model for you; good for quick questions' }
     if ($BaseUrl -match '(?i)dl\.new') { return 'Fast & free (DeepSeek) - good for quick questions and long free use' }
     if ($BaseUrl -match '(?i)generativelanguage\.googleapis\.com') { return 'Clear explainer (Gemini) - better when you want things broken down' }

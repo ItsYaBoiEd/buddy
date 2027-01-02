@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -e
 umask 077
+export OPENCODE_DISABLE_FREE_MODELS=1
 
 buddy_os=$(uname -s)
 is_macos() { [[ $buddy_os == Darwin ]]; }
@@ -247,12 +248,17 @@ export OPENCODE_CONFIG="$root/app/search.json"
 export XDG_CONFIG_HOME="$root/home/config" XDG_DATA_HOME="$root/home/data"
 export XDG_CACHE_HOME="$root/home/cache" XDG_STATE_HOME="$root/home/state" TMPDIR="$root/home/tmp"
 export OPENCODE_CONFIG_PROJECT_DISABLE=1 OPENCODE_DISABLE_CLAUDE_CODE=1
-export OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_FREE_MODELS=1
+export OPENCODE_DISABLE_AUTOUPDATE=1
 mkdir -p "$XDG_CONFIG_HOME/opencode" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$TMPDIR" "$root/work"
 
 if [[ ${1:-} == --setup || ! -f $XDG_CONFIG_HOME/opencode/opencode.json ]]; then
     "$root/pwsh/pwsh" -NoProfile -File "$root/app/setup.ps1"
 fi
+buddy_env=$(mktemp "${TMPDIR:-/tmp}/buddy-env.XXXXXXXX")
+if "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" runtime-env "$buddy_env" >/dev/null 2>&1; then
+    . "$buddy_env"
+fi
+rm -f "$buddy_env"
 stop_buddy launch
 "$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" retention before >/dev/null 2>&1 || :
 cd "$root/work"
@@ -264,6 +270,7 @@ if "$opencode" session list > "$sessions" 2>/dev/null && grep -q '^ses_' "$sessi
 fi
 rm -f "$sessions"
 trap - EXIT
+"$root/pwsh/pwsh" -NoProfile -File "$root/app/privacy.ps1" sync-free-model || :
 set +e
 "$opencode" "${args[@]}"
 buddy_code=$?

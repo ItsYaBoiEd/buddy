@@ -1,5 +1,13 @@
 [
   {
+    "name": "Start free now - OpenCode's free models, no account, no key",
+    "shortName": "OpenCode's free models",
+    "baseURL": "opencode",
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "kind": "opencode-free",
+    "note": "Free through OpenCode. No account, no key. The free models change over time: buddy picks one for you, and /models shows the rest. There is a limit, and OpenCode doesn't say how much. When it runs out, wait, or add your own key with buddy --setup. Some free models keep or learn from what you type, so don't type secrets; OpenCode's terms also let it use free chats to improve its service."
+  },
+  {
     "name": "OpenRouter (free models, no card)",
     "baseURL": "https://openrouter.ai/api/v1",
     "model": "openrouter/free",

@@ -17,14 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $serverSetup = $IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1'
-$root = if ($env:BUDDY_HOME) {
-    $env:BUDDY_HOME
-} elseif ($serverSetup) {
-    $dataDir = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { [IO.Path]::Combine($env:HOME, '.local', 'share') }
-    Join-Path $dataDir 'buddy'
-} else {
-    Join-Path $env:LOCALAPPDATA 'buddy'
-}
+$root = if ($env:BUDDY_HOME) { $env:BUDDY_HOME } elseif ($serverSetup) { $dataDir = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { [IO.Path]::Combine($env:HOME, '.local', 'share') }; Join-Path $dataDir 'buddy' } else { Join-Path $env:LOCALAPPDATA 'buddy' }
 $homeDir = Join-Path ([IO.Path]::GetFullPath($root)) 'home'
 $configDir = [IO.Path]::Combine($homeDir, 'config', 'opencode')
 $settingsFile = Join-Path $homeDir 'buddy-settings.json'
@@ -42,9 +35,7 @@ $invalidSearchKey = "That doesn't look like a Keenable key (they start with keen
 . (Join-Path $PSScriptRoot 'openrouter.ps1')
 
 try {
-    if ([Net.ServicePointManager]::SecurityProtocol -ne [Net.SecurityProtocolType]::SystemDefault) {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    }
+    if ([Net.ServicePointManager]::SecurityProtocol -ne [Net.SecurityProtocolType]::SystemDefault) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
     $saved = $null
     $previous = $null
     $settingsCorrupt = $false
@@ -64,27 +55,38 @@ try {
         if (-not $NonInteractive) { throw }
         $providers = @()
     }
+    $wasFree = $previous -and $previous.kind -eq 'opencode-free'
     if ($SwitchOnly) {
         if (-not $SwitchPreset) { throw 'Switch mode needs a provider preset.' }
         if (-not $previous) { throw 'Set up buddy first: run buddy --setup.' }
         $saved = $previous
         $preset = $null
-        foreach ($candidate in $providers) { if ([string]$candidate.name -ieq $SwitchPreset) { $preset = $candidate; break } }
+        foreach ($candidate in $providers) { if ($SwitchPreset -in $candidate.name, $candidate.shortName) { $preset = $candidate; break } }
         if (-not $preset) { throw "That provider preset isn't available: $SwitchPreset" }
         $Provider = $preset.name
         $BaseUrl = $preset.baseURL
         $Model = $preset.model
-        Show-BuddyPresetKeyPage $preset
-        $Level = if ($saved.PSObject.Properties['level'] -and $saved.level) { [string]$saved.level } else { 'ask' }
-        $next = 'keyAndModel'
-    } elseif ($NonInteractive) {
-        if (-not ($BaseUrl -and $Model -and $KeyFile -and $Level)) {
-            throw 'Non-interactive setup requires -BaseUrl, -Model, -KeyFile and -Level.'
+        if (Test-BuddyFreePreset $preset) {
+            $next = 'free'
+        } else {
+            Show-BuddyPresetKeyPage $preset
+            $next = 'keyAndModel'
         }
-        $apiKey = [IO.File]::ReadAllText((Get-Item -LiteralPath $KeyFile).FullName).TrimEnd([char[]]"`r`n")
-        if (-not $apiKey) { throw 'The key file is empty.' }
-        if (-not $Provider) { $Provider = 'Other' }
-        $next = 'test'
+        $Level = if ($saved.PSObject.Properties['level'] -and $saved.level) { [string]$saved.level } else { 'ask' }
+    } elseif ($NonInteractive) {
+        $preset = Resolve-BuddyFreeNonInteractive $providers $Provider $BaseUrl $Model
+        if ($preset) {
+            if (-not $Level) { $Level = if ($previous -and $previous.PSObject.Properties['level'] -and $previous.level) { [string]$previous.level } else { 'ask' } }
+            $next = 'free'
+        } else {
+            if (-not ($BaseUrl -and $Model -and $KeyFile -and $Level)) {
+                throw 'Non-interactive setup requires -BaseUrl, -Model, -KeyFile and -Level.'
+            }
+            $apiKey = [IO.File]::ReadAllText((Get-Item -LiteralPath $KeyFile).FullName).TrimEnd([char[]]"`r`n")
+            if (-not $apiKey) { throw 'The key file is empty.' }
+            if (-not $Provider) { $Provider = 'Other' }
+            $next = 'test'
+        }
     } else {
         Write-Host 'NOTICE: buddy is provided as-is, with no warranty and no liability. You are fully responsible for what you do with it, your AI models, prompts, inputs, outputs and anything else; the author accepts no responsibility (see README and LICENSE). By continuing, you accept this.'
         if ($settingsCorrupt) {
@@ -109,7 +111,7 @@ try {
         $next = 'service'
     }
 
-    $hasStarterPresets = @($providers | Where-Object { $_.baseURL -match '(?i)openrouter\.ai|dl\.new' }).Count -ge 2
+    $hasStarterPresets = @($providers | Where-Object { (Test-BuddyFreePreset $_) -or $_.baseURL -match '(?i)openrouter\.ai|dl\.new' }).Count -ge 2
     $beginnerMode = $false
     if ($saved -and $saved.PSObject.Properties['beginnerMode']) {
         $beginnerMode = [bool]$saved.beginnerMode
@@ -148,27 +150,39 @@ try {
     $skipped = $false
     $starterPreset = $null
     while ($true) {
+        if ($next -eq 'free') {
+            $freeChoice = Confirm-BuddyFreeModelRun $root $PSScriptRoot $preset ($PSBoundParameters['Model']) -NonInteractive:$NonInteractive
+            if (-not $freeChoice) { $next = 'service'; continue }
+            $matchedPreset = $preset
+            $Provider = $preset.shortName
+            $BaseUrl = $preset.baseURL
+            $Model = $freeChoice.Model
+            $apiKey = ''
+            break
+        }
         if ($next -eq 'service') {
             $previousUrl = $BaseUrl
             $default = 0
             $starterIndex = 0
             $deepseekIndex = 0
+            $freeIndex = 0
             $visible = @($providers)
             if ($beginnerMode) {
-                $visible = @($providers | Where-Object { $_.baseURL -match '(?i)openrouter\.ai|dl\.new' })
+                $visible = @($providers | Where-Object { (Test-BuddyFreePreset $_) -or $_.baseURL -match '(?i)openrouter\.ai|dl\.new' })
             }
             for ($i = 0; $i -lt $visible.Count; $i++) {
+                if (Test-BuddyFreePreset $visible[$i]) { $freeIndex = $i + 1 }
                 if ($visible[$i].baseURL -match '(?i)openrouter\.ai') { $starterIndex = $i + 1 }
                 if ($visible[$i].baseURL -match '(?i)dl\.new') { $deepseekIndex = $i + 1 }
             }
-            if ($starterIndex -and $deepseekIndex) {
-                Write-Host "New to this? Best for beginners: $starterIndex OpenRouter (free models, no card) or $deepseekIndex dl.new (free DeepSeek, no card). Both start free in under a minute."
+            if ($freeIndex -and $starterIndex -and $deepseekIndex) {
+                Write-Host "New to this? Pick $freeIndex to start free now, with no account and no key. $starterIndex OpenRouter (free models, no card) and $deepseekIndex dl.new (free DeepSeek, no card) are free too, with a key from them."
             }
             Write-Host "Free tiers are limited: heavy use will hit limits. Check the provider page, or ask in the Discord (a direct line to buddy's maker) for current free options."
             Write-Host "Free options change fast. What's free right now: https://discord.gg/3uSVKsGfNF"
             for ($i = 0; $i -lt $visible.Count; $i++) {
                 Write-Host "$($i + 1) $($visible[$i].name)"
-                if ($visible[$i].name -eq $Provider) { $default = $i + 1 }
+                if ($Provider -and $Provider -in $visible[$i].name, $visible[$i].shortName) { $default = $i + 1 }
             }
             $other = 0
             if ($beginnerMode) {
@@ -180,14 +194,23 @@ try {
             }
             Write-Host "$skip Skip for now (I don't have a key yet - look around, add one later with buddy --setup)"
             if ($beginnerMode) {
-                if (-not $default -and $starterIndex) { $default = $starterIndex }
+                if (-not $default -and $freeIndex) { $default = $freeIndex }
+                elseif (-not $default -and $starterIndex) { $default = $starterIndex }
             } else {
                 if ($Provider -and -not $default) { $default = $other }
+                elseif (-not $default -and $freeIndex) { $default = $freeIndex }
                 elseif (-not $default -and $starterIndex) { $default = $starterIndex }
             }
             $choice = Read-Choice 'Service' $skip $default
             if ($choice -eq $skip) {
                 $skipped = $true
+                if ($wasFree) {
+                    $starterPreset = Get-BuddyFreePreset $PSScriptRoot
+                    $Provider = $starterPreset.shortName
+                    $BaseUrl = $starterPreset.baseURL
+                    $Model = $previous.model
+                    break
+                }
                 if ($previous -and $previous.PSObject.Properties['baseURL'] -and $previous.baseURL) {
                     # Re-running setup and choosing Skip keeps the working provider and key instead of deleting them.
                     $Provider = if ($previous.PSObject.Properties['provider'] -and $previous.provider) { [string]$previous.provider } else { 'Other' }
@@ -222,6 +245,10 @@ try {
                 $preset = $visible[$choice - 1]
                 $Provider = $preset.name
                 $BaseUrl = $preset.baseURL
+                if (Test-BuddyFreePreset $preset) {
+                    $next = 'free'
+                    continue
+                }
                 Show-BuddyPresetKeyPage $preset
             }
             if (([string]$previousUrl).TrimEnd('/') -cne $BaseUrl.TrimEnd('/')) {
@@ -256,53 +283,55 @@ try {
         if ($next -eq 'model') { $Model = Read-Value 'Model name' $Model }
 
         $matchedPreset = Get-MatchingPreset $BaseUrl
-        $body = @{
-            model = $Model
-            messages = @(@{role = 'user'; content = 'Reply with the single word OK.'})
-        }
-        $failure = Test-Completion $body $matchedPreset.body
-        if (-not $failure) {
-            if (-not $NonInteractive) { Write-Host 'Key accepted: the provider replied.' }
-            $body.tools = @(@{
-                type = 'function'
-                function = @{
-                    name = 'web_search'
-                    description = 'Search the web'
-                    parameters = @{
-                        type = 'object'
-                        properties = @{query = @{type = 'string'}}
-                        required = @('query')
+        if (-not (Test-BuddyFreePreset $matchedPreset)) {
+            $body = @{
+                model = $Model
+                messages = @(@{role = 'user'; content = 'Reply with the single word OK.'})
+            }
+            $failure = Test-Completion $body $matchedPreset.body
+            if (-not $failure) {
+                if (-not $NonInteractive) { Write-Host 'Key accepted: the provider replied.' }
+                $body.tools = @(@{
+                    type = 'function'
+                    function = @{
+                        name = 'web_search'
+                        description = 'Search the web'
+                        parameters = @{
+                            type = 'object'
+                            properties = @{query = @{type = 'string'}}
+                            required = @('query')
+                        }
+                    }
+                })
+                $failure = Test-Completion $body $matchedPreset.body
+                if (-not $failure) { break }
+                if ($failure.InvalidCompletion) {
+                    Write-Host "That didn't work: $($failure.Message)"
+                } elseif ($failure.Status -notin 400, 404, 422) {
+                    Write-Host "Couldn't check web search with this model right now; carrying on."
+                    break
+                }
+                Write-Host "This model can't use tools, so web search won't work with it. You can pick another model, or carry on without search."
+                if (-not $NonInteractive) {
+                    Write-Host '1 change the model, 2 carry on'
+                    if ((Read-Choice 'Choice' 2) -eq 1) {
+                        $next = 'model'
+                        continue
                     }
                 }
-            })
-            $failure = Test-Completion $body $matchedPreset.body
-            if (-not $failure) { break }
-            if ($failure.InvalidCompletion) {
-                Write-Host "That didn't work: $($failure.Message)"
-            } elseif ($failure.Status -notin 400, 404, 422) {
-                Write-Host "Couldn't check web search with this model right now; carrying on."
+                $toolsEnabled = $false
+                Write-Host "buddy will chat without tools: no web search, and it can't touch this PC."
                 break
             }
-            Write-Host "This model can't use tools, so web search won't work with it. You can pick another model, or carry on without search."
-            if (-not $NonInteractive) {
-                Write-Host '1 change the model, 2 carry on'
-                if ((Read-Choice 'Choice' 2) -eq 1) {
-                    $next = 'model'
-                    continue
-                }
-            }
-            $toolsEnabled = $false
-            Write-Host "buddy will chat without tools: no web search, and it can't touch this PC."
-            break
+            $reason = (@($failure.Status, $failure.Message) | Where-Object { $_ }) -join ' '
+            Write-Host "That didn't work: $reason"
+            if ($NonInteractive) { exit 1 }
+            Write-Host 'Key check failed: check the key and service, then try again.'
+            Write-Host 'Tip: copy the whole key from the provider key page (not the page address or your password); extra spaces or quotes around a pasted key are trimmed for you.'
+            Write-Host '1 try a different key, 2 change the model, 3 change the service, 4 quit'
+            $next = @('key', 'model', 'service', 'quit')[(Read-Choice 'Choice' 4) - 1]
+            if ($next -eq 'quit') { exit 1 }
         }
-        $reason = (@($failure.Status, $failure.Message) | Where-Object { $_ }) -join ' '
-        Write-Host "That didn't work: $reason"
-        if ($NonInteractive) { exit 1 }
-        Write-Host 'Key check failed: check the key and service, then try again.'
-        Write-Host 'Tip: copy the whole key from the provider key page (not the page address or your password); extra spaces or quotes around a pasted key are trimmed for you.'
-        Write-Host '1 try a different key, 2 change the model, 3 change the service, 4 quit'
-        $next = @('key', 'model', 'service', 'quit')[(Read-Choice 'Choice' 4) - 1]
-        if ($next -eq 'quit') { exit 1 }
     }
 
     $retention = if ($saved -and $saved.PSObject.Properties['retention'] -and $saved.retention) { [string]$saved.retention } else { 'keep' }
@@ -331,6 +360,7 @@ try {
         $matchedPreset = $starterPreset
         $toolsEnabled = $true
     }
+    $isFreeSetup = Test-BuddyFreePreset $matchedPreset
     $searchKey = if ($NonInteractive) {
         if ($ClearKeenableKey) {
             'clear'
@@ -339,7 +369,7 @@ try {
             if (-not $value.StartsWith('keen_', [StringComparison]::Ordinal)) { throw $invalidSearchKey }
             $value
         }
-    } elseif (-not $SwitchOnly -and -not $failure -and -not $beginnerMode) {
+    } elseif (-not $SwitchOnly -and -not $failure -and -not $beginnerMode -and -not $isFreeSetup) {
         Read-KeenableKey
     }
     $personalityId = Read-BuddyPersonalityChoice -AppDir $PSScriptRoot -Previous $previous -Saved $saved -SkipPrompt ($NonInteractive -or $SwitchOnly)
@@ -350,7 +380,7 @@ try {
     } else {
         $rules = [ordered]@{action = '*'; resource = '*'; effect = 'deny'}
     }
-    $modelMap = if ($skipped) {
+    $modelMap = if ($skipped -or $isFreeSetup) {
         $limits = if ($matchedPreset -and $matchedPreset.limit) {
             @{context = $matchedPreset.limit.context; output = $matchedPreset.limit.output}
         } else {
@@ -385,30 +415,14 @@ try {
         }
     }
     foreach ($customInstruction in $existingCustomInstructions) { if ($instructionFiles -notcontains $customInstruction) { $instructionFiles += $customInstruction } }
-    $config = [ordered]@{
-        model = 'buddy/chat'
-        providers = @{buddy = @{
-            package = '@opencode/ai/providers/openai-compatible'
-            settings = @{baseURL = $BaseUrl; apiKey = $apiKeyRef}
-            models = $modelMap
-        }}
-        permissions = @($rules)
-        instructions = @($instructionFiles)
-        update = 'disable'
-    }
-    if ($null -ne $matchedPreset.body) {
-        $config.providers.buddy.body = $matchedPreset.body
-    }
-    if ($null -ne $matchedPreset.toolOutputBytes) {
-        $config.tool_output = @{max_bytes = $matchedPreset.toolOutputBytes}
-    }
-    if ($null -ne $existingCompaction) { $config['compaction'] = $existingCompaction }
     $handoffAfter = 2
     if ($previous -and $previous.PSObject.Properties['handoffAfter'] -and $null -ne $previous.handoffAfter) {
         $parsedHandoff = 0
         if ([int]::TryParse([string]$previous.handoffAfter, [ref]$parsedHandoff)) { $handoffAfter = $parsedHandoff }
     }
-    $settings = [ordered]@{provider = $Provider; baseURL = $BaseUrl; model = $Model; level = $Level; tools = $toolsEnabled; retention = $retention; phoneAutostart = $phoneAutostart; beginnerMode = $beginnerMode; useCase = $useCase; simpleMode = $simpleMode; personality = $personalityId; unhinged = $unhinged; handoffAfter = $handoffAfter}
+    $setupOutput = New-BuddySetupOutput $rules $instructionFiles $isFreeSetup $BaseUrl $apiKeyRef $modelMap $matchedPreset $existingCompaction $Provider $Model $Level $toolsEnabled $retention $phoneAutostart $beginnerMode $useCase $simpleMode $personalityId $unhinged $handoffAfter
+    $config = $setupOutput.Config
+    $settings = $setupOutput.Settings
     New-BuddyPrivateDirectory $root
     New-BuddyPrivateDirectory (Join-Path $root 'home')
     New-BuddyPrivateDirectory $configDir
@@ -421,10 +435,10 @@ try {
     Save-File (Join-Path $configDir 'persona.md') ($utf8.GetBytes((Get-BuddyPersonaText $PSScriptRoot $useCase))) -Private
     Save-File (Join-Path $configDir 'personality.md') ($utf8.GetBytes((Get-BuddyPersonalityText $PSScriptRoot $personalityId $unhinged))) -Private
     $agents = Join-Path $configDir 'AGENTS.md'
-    if (-not [IO.File]::Exists($agents)) {
-        Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md')))
-    }
-    if ($usesDpapi) {
+    if (-not [IO.File]::Exists($agents)) { Save-File $agents ([IO.File]::ReadAllBytes((Join-Path $profileDir 'AGENTS.md'))) }
+    if ($isFreeSetup) {
+        # Keep any saved provider key stored but unused while on the free start.
+    } elseif ($usesDpapi) {
         if (-not $skipped -or $apiKey) {
             Set-BuddyCredential $configDir 'provider' $apiKey
             if ([IO.File]::Exists($protectedKey)) { [IO.File]::Delete($protectedKey) }
@@ -451,13 +465,14 @@ try {
     }
     $orderedStyleNames = @(Install-BuddyCommandFiles -ConfigDir $configDir -AppDir $PSScriptRoot)
     Save-File (Join-Path $configDir 'opencode.json') ($utf8.GetBytes((ConvertTo-Json $config -Depth 10))) -Private
+    if ($previous -and $wasFree -ne $isFreeSetup) { Stop-BuddyOpenCodeServiceForSetup $root }
     $null = Set-BuddyPhoneAutostart $root $phoneAutostart
     if (-not $SwitchOnly) { Invoke-PhoneSetup }
     if (-not $NonInteractive) {
         if ($SwitchOnly) {
             Write-Host "Switched to $Provider - model $Model."
         } else {
-            if ($skipped) { Write-Host 'No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.' }
+            if ($skipped -and -not $isFreeSetup) { Write-Host 'No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.' }
             Write-Host 'What now: type anything to start, or ask "what can I do?" for ideas. Try "sort the files in my work folder into one page", "make me a small program that renames my photos", or "look this up and link your sources".'
             Write-Host 'Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.'
             if ($serverSetup) {
@@ -476,13 +491,9 @@ try {
             Write-Host 'Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF'
         }
     }
-    if ($config.providers.buddy.models.get_Count() -gt 1) {
-        Write-Host "If buddy says it's busy, type /models in buddy to switch to another model."
-    }
+    if (-not $isFreeSetup -and $config.providers.buddy.models.get_Count() -gt 1) { Write-Host "If buddy says it's busy, type /models in buddy to switch to another model." }
     Write-Host 'All set.'
 } catch {
-    Write-BuddyCatch -Context 'running setup' -ErrorRecord $_ -Root $root
-    Write-Host $_.Exception.Message
-    exit 1
+    Write-BuddyCatch -Context 'running setup' -ErrorRecord $_ -Root $root; Write-Host $_.Exception.Message; exit 1
 }
 exit 0

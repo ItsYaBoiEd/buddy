@@ -378,6 +378,28 @@ function Invoke-PhoneSetup {
     } else {
         @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $phoneScript, '-Root', $root)
     }
+    # Nobody is asked in a scripted setup, so it makes no phone link.
+    $makeLink = -not $NonInteractive
+    if ($makeLink) {
+        Write-Host 'Set up your phone now?'
+        if ($serverSetup) {
+            Write-Host 'Your phone then reaches buddy on this computer over the internet, through an encrypted link that only phones you pair can use.'
+        } else {
+            Write-Host 'Your phone then reaches buddy on this PC over the internet, through an encrypted link that only phones you pair can use.'
+        }
+        Write-Host '1 Yes'
+        Write-Host '2 Later'
+        if ((Read-Choice 'Phone' 2 1) -ne 1) {
+            if ($serverSetup) { Write-Host 'You can set up phone buddy later with buddy --phone on this server.' }
+            else { Write-Host 'You can set up phone buddy later from the Phone buddy icon on your desktop.' }
+            $makeLink = $false
+        }
+    }
+    if (-not $makeLink) {
+        # A phone that is already on needs the shared service back: setup may have stopped it.
+        if ([IO.File]::Exists([IO.Path]::Combine($root, 'home', 'phone.json'))) { $null = & $shell @arguments -Start }
+        return
+    }
     try { & $shell @arguments } catch {
         Write-BuddyCatch -Context 'starting phone pairing during setup' -ErrorRecord $_ -Root $root
         if ($serverSetup) { Write-Host "Phone buddy couldn't get a pairing link right now. Run buddy --phone on this server to try again." }
@@ -441,3 +463,5 @@ Return this chat to buddy's normal answer style from now on: clear, friendly, co
     foreach ($name in $styleCommandNames) { if ($orderedStyleNames -notcontains $name) { $orderedStyleNames += $name } }
     return $orderedStyleNames
 }
+
+

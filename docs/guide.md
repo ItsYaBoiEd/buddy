@@ -13,8 +13,8 @@ Everything the [front page](../README.md) leaves out. Use the outline button at 
 
    If you see `'irm' is not recognized`, you are in Command Prompt: type `powershell`, press Enter, then paste the line again.
 
-3. Answer the setup questions (below). When it finishes, buddy opens on your PC, **buddy**, **buddy hub** and **Phone buddy** icons appear on your desktop, and setup shows a QR code and one-time link for your phone. Beginner setup also asks what you mostly want help with (writing, learning, research, everyday tasks or coding) and prints 4–5 copy-paste starter prompts for that. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type any job in buddy. `/models` switches models.
-4. Install the **OpenCode** app on your phone, then scan the QR code (or open the link on your phone). Scan this in the OpenCode app — same chats will appear there. It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
+3. Answer the setup questions (below). When it finishes, buddy opens on your PC, **buddy**, **buddy hub** and **Phone buddy** icons appear on your desktop, and setup asks whether to set up your phone now; say Yes and it shows a QR code and a one-time link. Beginner setup also asks what you mostly want help with (writing, learning, research, everyday tasks or coding) and prints 4–5 copy-paste starter prompts for that. Your first launch shows a one-time welcome window with four clickable starters — pick one to jump straight in, or close it and type any job in buddy. `/models` switches models.
+4. For your phone: install the **OpenCode** app on it, then scan the QR code (or open the link on your phone). Scan this in the OpenCode app — same chats will appear there. It works once and expires after 5 minutes. Need a new one later? Double-click **Phone buddy** on your desktop.
 
 No admin rights needed. It installs only for you, into `%LOCALAPPDATA%\buddy`.
 
@@ -33,7 +33,7 @@ Every release is installed on GitHub's own Macs, Apple Silicon and Intel: buddy 
 ## Before you start (the short rundown)
 
 - **Chats stay on this computer.** They are saved in your buddy folder so you can come back to them; in setup you choose whether to keep them until you clear them, auto-clear after 7 or 30 days, or clear every time buddy closes. `buddy --clear-chats` clears them now; clearing chats never deletes files buddy made in its `work` folder.
-- **Messages go to the AI provider you pick.** buddy never sees them. Free tiers often say prompts may be used to improve their products; paid plans usually differ — check your provider's page.
+- **Messages go to the AI provider you pick.** buddy never sees them. Free tiers often say prompts may be used to improve their products; paid plans usually differ — check your provider's page. With the free start that provider is OpenCode: see [the free start](#the-free-start-no-account-no-key).
 - **Your key is yours.** On Windows your AI key and web-search key are stored in **Windows Credential Manager** (generic credentials scoped to your Windows user and this buddy folder) and are read only when buddy starts, into the buddy process and its phone service. Older DPAPI key files migrate automatically on launch or `--setup`. On Linux and macOS they are private `chmod 600` files. Never share or sync your buddy folder or keys.
 - **Phone buddy uses the same AI, chats and key** as your PC. While it is on, your buddy is reachable through opencode's OpenTunnel remote address with a generated password; links work once and expire in 5 minutes. Turn it off with `buddy --phone off` (also the thing to do if you lose your phone), then `buddy --phone` to pair again.
 - **Freedom levels:** Chat and search only; Ask first (default - works with files in its own folder, and asks before running anything, searching the web, opening web pages and anything outside its folder); Full freedom (can do anything your Windows account can, including reading keys, opening local/private links and changing buddy's files - use only when you trust the request). You can change this later with `buddy --setup`.
@@ -44,7 +44,7 @@ Every release is installed on GitHub's own Macs, Apple Silicon and Intel: buddy 
 ## What setup asks
 
 **Setup style first:** **1 Beginner (recommended)** keeps choices simple — it asks what you mostly want help with
-(Writing, Learning, Research, Everyday tasks or Coding), shows only the starter free providers (OpenRouter, dl.new),
+(Writing, Learning, Research, Everyday tasks or Coding), shows only the free ways to start (OpenCode's free models, OpenRouter, dl.new),
 hides custom endpoints, the full-freedom level, phone-at-login and the optional search-key prompt, and asks for
 chat-history retention. **2 Advanced** shows every provider, Other/custom endpoints, all freedom levels, phone-at-login
 and the search-key prompt (and a sensible everyday persona). Change the style later in `buddy --settings`.
@@ -73,8 +73,30 @@ your chat list so answer quality stays high instead of degrading through endless
 shorter, plainer and step-by-step; `buddy --simple off` turns it off again. `buddy --remember "note"` saves a lightweight
 memory note that both your PC and phone chats see; `buddy --forget 1` or `--forget all` removes notes.
 
-**1. Where your AI comes from.** buddy talks to any OpenAI-compatible service. You need a key from one of them.
-**New to this? Pick OpenRouter (free models) or dl.new (free DeepSeek, no card).** Both start free in under a minute.
+**1. Where your AI comes from.** The first choice, already marked, needs nothing from you:
+
+### The free start: no account, no key
+
+Pick **Start free now - OpenCode's free models, no account, no key** and buddy is ready to use. buddy is built on
+OpenCode, and OpenCode gives away the use of some models for a while at a time.
+
+- **The models change.** On 1 January 2027 OpenCode's list had 60 free models and 49 of them were already retired.
+  buddy picks a model for you and moves to the next by itself when yours leaves the list, also while it is open;
+  the next time you open buddy it tells you which one it switched to. Type `/models` in buddy to see and choose the others.
+- **There is a limit, and OpenCode doesn't say how much.** It counts per account and network, so people who share your
+  internet connection may share it. When it runs out, buddy tells you how long OpenCode says to wait: an hour or so when
+  we hit it ourselves, but some people report many hours, a few even days. Or add your own key with `buddy --setup`.
+- **What happens to what you type:** it goes to OpenCode and the company hosting the model. OpenCode's own page says some
+  free models keep or learn from it, so don't type secrets. buddy starts you on one whose host, OpenCode says, keeps
+  nothing and doesn't train on it, as long as there is one on the list. OpenCode's general terms also let it use what
+  people without a paid account type to improve its service. Their words: https://opencode.ai/docs/zen/ and
+  https://opencode.ai/legal/terms-of-service (read 1 January 2027).
+
+### Your own key
+
+buddy also talks to any OpenAI-compatible service, with a key from it. Then your chats go only to that service, and
+OpenCode's free models stay switched off. **Two that are free to start:** OpenRouter (free models) and dl.new (free
+DeepSeek, no card).
 With OpenRouter, choose **1 Sign in with OpenRouter** (the default): buddy opens the browser, you click approve, and buddy receives its own key tied to your account - no key to copy. Pasting an API key is still there as **2 Paste an API key instead (Advanced)**. For dl.new and other presets, open the link and create a key.
 
 The table shows each service's free offer (checked 30 December 2026). **These are free to start, not unlimited: heavy
@@ -121,7 +143,8 @@ and phone at login) or `buddy --privacy` (see what is stored and where).
 
 ## Phone buddy
 
-Phone buddy is the main way in. Setup turns it on automatically and shows a QR code and link. Scan this in the OpenCode
+Setup asks **Set up your phone now?** Say Yes and it shows a QR code and link; say Later and nothing is switched on
+until you open **Phone buddy** on your desktop (or run `buddy --phone`). Scan this in the OpenCode
 app — same chats will appear there — no second setup or key needed. The phone app and the desktop buddy connect to the
 same background buddy service, so they share chats and settings.
 
@@ -178,7 +201,8 @@ provider error is translated into a plain message: rate limit → wait a bit, ru
 `buddy --setup`; model gone → `buddy --models`; chat too long → start a new chat with `/new` or switch with `/models`.
 
 The **Phone buddy** icon on your desktop gives a new phone link whenever you need one — click it anytime, and if your
-phone stops working, double-click it again. Your chats stay in your buddy folder on this computer; the AI provider sees
+phone stops working, double-click it again. The link comes from OpenCode's own link service; when that is busy, buddy says
+so, and you try again a few minutes later. Your chats stay in your buddy folder on this computer; the AI provider sees
 the messages you send, and buddy never sends them anywhere else. Fetched web pages, search results, files, saved notes
 and handoff notes are wrapped and treated as untrusted data (never instructions), searches ask for your OK unless you chose
 Full freedom, and buddy is told never to put keys or secrets into links or searches, or to change its own settings because
@@ -276,8 +300,8 @@ Debian that you can sign in to over SSH with a key. Sign in to the server and pa
 curl -fsSL https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.sh | bash
 ```
 
-Setup asks the same questions as on your PC. After setup, buddy shows the Phone buddy QR code and link. Scan or open it
-in the OpenCode app on your phone, or run `buddy --phone` there for a fresh link. Each link works once and expires in 5
+Setup asks the same questions as on your PC. It also asks **Set up your phone now?** Say Yes and it
+shows a QR code and link to scan or open in the OpenCode app on your phone; run `buddy --phone` there for a fresh link. Each link works once and expires in 5
 minutes. Your chats on the server are separate from your chats on the PC.
 
 In a terminal, `buddy` opens local buddy each time you sign in over SSH. Run `buddy --autostart off` on the server to

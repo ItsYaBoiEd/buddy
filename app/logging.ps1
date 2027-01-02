@@ -91,3 +91,36 @@ function Write-BuddyCatch {
         else { 'unknown error' }
     Write-BuddyLog -Message ("$Context failed: $detail") -Level $Level -Root $Root
 }
+
+function Show-BuddyFirstStartMessage {
+    param([string]$Root = '')
+    if ($IsLinux -or $IsMacOS -or $env:BUDDY_TEST_LINUX -eq '1' -or $env:BUDDY_TEST_MACOS -eq '1') { return }
+    if (-not $Root) { return }
+    $exe = [IO.Path]::Combine($Root, 'runtime', 'opencode.exe')
+    if (-not [IO.File]::Exists($exe)) { return }
+    $stamp = ''
+    try {
+        $info = [IO.FileInfo]::new($exe)
+        $stamp = '{0}:{1}' -f $info.Length, $info.LastWriteTimeUtc.Ticks
+    } catch {
+        Write-BuddyCatch -Context "reading installed program details for $exe" -ErrorRecord $_ -Root $Root
+        return
+    }
+    $markerDir = [IO.Path]::Combine($Root, 'home')
+    $marker = [IO.Path]::Combine($markerDir, 'first-start')
+    $seen = $false
+    try {
+        if ([IO.File]::Exists($marker)) { $seen = ([IO.File]::ReadAllText($marker) -ceq $stamp) }
+    } catch {
+        Write-BuddyCatch -Context "reading first-start marker $marker" -ErrorRecord $_ -Root $Root -Level 'DEBUG'
+    }
+    if ($seen) { return }
+    Write-Host 'Windows is checking buddy the first time. This can take half a minute.'
+    try {
+        if (-not [IO.Directory]::Exists($markerDir)) { $null = [IO.Directory]::CreateDirectory($markerDir) }
+        [IO.File]::WriteAllText($marker, $stamp, [Text.UTF8Encoding]::new($false))
+        Set-BuddyPrivateFile $marker
+    } catch {
+        Write-BuddyCatch -Context "writing first-start marker $marker" -ErrorRecord $_ -Root $Root
+    }
+}

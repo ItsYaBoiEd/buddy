@@ -35,8 +35,9 @@ On Windows 11, press Start, open **Windows PowerShell**, paste this and press En
 irm https://github.com/ItsYaBoiEd/buddy/releases/latest/download/install.ps1 | iex
 ```
 
-Answer a few questions and buddy opens. You need a key from an AI provider; several have a free tier, and setup helps you
-get one. No admin rights needed. On [a Mac](docs/guide.md#install-macos) or
+Answer a few questions and buddy opens. **Start free, with no account and no key**, on OpenCode's free models. They change
+over time and have a limit OpenCode doesn't publish; [the guide](docs/guide.md#the-free-start-no-account-no-key) says what
+happens to what you type. Or use a key from any AI provider. No admin rights needed. On [a Mac](docs/guide.md#install-macos) or
 [Linux](docs/guide.md#buddy-on-an-always-on-server) it is one line too. By installing you accept the
 [no-liability notice](#use-at-your-own-risk) below.
 
@@ -86,7 +87,7 @@ Open **buddy hub** on your desktop to change the model, style, phone or privacy 
 
 ## Good to know
 
-- **Your chats stay on your computer.** What you type goes to the AI provider you pick; web searches go to a search service.
+- **Your chats stay on your computer.** What you type goes to the AI provider you pick (OpenCode and the model's host on the free start); web searches go to a search service.
 - **Giving buddy your files:** press Win+R, paste `%LOCALAPPDATA%\buddy\work`, and put copies there.
 - **It can get things wrong.** Keep copies of files that matter and check important results.
 - **Everything else** is in [the full guide](docs/guide.md): commands, providers, privacy, uninstalling and making it your own.

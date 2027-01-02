@@ -180,14 +180,14 @@ function Show-BuddyHubHome {
     $notes = @(Read-BuddyNotes $script:HubRoot).Count
     $items = @(
         @{ Title = 'Open buddy chat'; Hint = 'Start chatting in the terminal' },
-        @{ Title = 'Setup / Sign in with OpenRouter'; Hint = 'Provider, key and freedom level' },
+        @{ Title = 'Setup / choose a provider'; Hint = 'Provider, key and freedom level' },
         @{ Title = 'Phone buddy'; Hint = 'Pair a phone, new link, on/off' },
         @{ Title = 'Switch model'; Hint = 'Pick another free or custom model' },
         @{ Title = 'Change style'; Hint = 'writer, coder, research, learn, everyday' },
         @{ Title = 'Scheduled check-ins'; Hint = 'e.g. every morning at 8' },
         @{ Title = 'Settings & save'; Hint = 'History, phone at login, setup style' },
         @{ Title = 'Privacy & chat history'; Hint = 'Where data lives, clear, export' },
-        @{ Title = 'Doctor check'; Hint = 'Check runtime, key and phone' },
+        @{ Title = 'Doctor check'; Hint = 'Check runtime, provider and phone' },
         @{ Title = 'Quit'; Hint = 'Close buddy hub' }
     )
     $layout = Get-BuddyHubLayout
@@ -322,7 +322,7 @@ function Show-BuddyHubPhone {
             "  ● $phoneLabel",
             "  port: $(if ($phone.Port) { $phone.Port } else { 'unknown' })",
             '',
-            '  Same chats and key as your PC.',
+            '  Same chats and provider as your PC.',
             '  Keep this computer awake while',
             '  you use buddy from your phone.'
         )

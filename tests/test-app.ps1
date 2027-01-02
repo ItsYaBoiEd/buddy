@@ -34,15 +34,17 @@ function Install-App([string]$Name) {
     $install = Join-Path $env:BUDDY_HOME 'app'
     $profileDir = Join-Path $install 'profile'
     $null = [IO.Directory]::CreateDirectory($install)
-    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'openrouter.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'menu.ps1', 'schedule.ps1', 'refresh.ps1', 'hub.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'personality.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
+    foreach ($script in 'setup.ps1', 'setup-lib.ps1', 'freemodel.ps1', 'openrouter.ps1', 'uninstall.ps1', 'phone.ps1', 'privacy.ps1', 'privacy-actions.ps1', 'menu.ps1', 'schedule.ps1', 'refresh.ps1', 'hub.ps1', 'doctor.ps1', 'chatstore.ps1', 'features.ps1', 'logging.ps1', 'logging.js', 'personality.js', 'secrets.ps1', 'launch.ps1', 'tray.ps1', 'version.txt', 'buddy.cmd', 'search.json') {
         [IO.File]::Copy((Join-Path $app $script), (Join-Path $install $script))
     }
     Copy-Item -LiteralPath (Join-Path $app 'search') -Destination (Join-Path $install 'search') -Recurse
+    Copy-Item -LiteralPath (Join-Path $app 'freemodel') -Destination (Join-Path $install 'freemodel') -Recurse
     Copy-Item -LiteralPath (Join-Path $app 'ratelimit') -Destination (Join-Path $install 'ratelimit') -Recurse
     Copy-Item -LiteralPath (Join-Path $app 'compaction') -Destination (Join-Path $install 'compaction') -Recurse
     Copy-Item -LiteralPath (Join-Path $app 'guard') -Destination (Join-Path $install 'guard') -Recurse
     Copy-Item -LiteralPath (Join-Path $fixtures 'profile') -Destination $profileDir -Recurse
     Copy-Item -LiteralPath (Join-Path $app 'profile\personalities.json') -Destination (Join-Path $profileDir 'personalities.json') -Force
+    Copy-Item -LiteralPath (Join-Path $app 'profile\opencode-free-models.json') -Destination (Join-Path $profileDir 'opencode-free-models.json') -Force
     foreach ($level in 'chat', 'ask', 'full') {
         $relative = "profile\levels\$level.json"
         [IO.File]::Copy((Join-Path $app $relative), (Join-Path $install $relative))
@@ -83,12 +85,191 @@ function Install-FakeRuntime([string]$Install) {
     return $exe
 }
 
+function Check-FreeSetupKind {
+    $root = Join-Path $temp 'legacy models'
+    $config = Join-Path $root 'home\config\opencode'
+    $null = [IO.Directory]::CreateDirectory($config)
+    $settings = Join-Path $root 'home\buddy-settings.json'
+    [IO.File]::WriteAllText($settings, '{"baseURL":"opencode"}')
+    Assert (-not (Test-BuddyFreeSetup $root)) 'base URL alone leaves free models disabled'
+    [IO.File]::WriteAllText((Join-Path $config 'opencode.json'), '{"model":"opencode/example"}')
+    [IO.File]::WriteAllText($settings, '{}')
+    Assert (-not (Test-BuddyFreeSetup $root)) 'config model alone leaves free models disabled'
+    [IO.File]::WriteAllText($settings, '{"kind":"opencode-free"}')
+    Assert (Test-BuddyFreeSetup $root) 'kind enables free models'
+    Write-Output 'PASS only the saved setup kind enables free models.'
+}
+
+function Check-ServiceFlags([string]$Expected) {
+    $out = & powershell.exe @psArgs (Join-Path $install 'phone.ps1') -Root $env:BUDDY_HOME -Start
+    Assert-Exit $LASTEXITCODE 0 $out 'phone service'
+    $phone = Read-Json $capture
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command {
+        . (Join-Path $env:BUDDY_HOME 'app\chatstore.ps1')
+        Start-BuddyAutomationService $env:BUDDY_HOME
+    }
+    Assert-Exit $LASTEXITCODE 0 $out 'schedule service'
+    $service = Read-Json $capture
+    foreach ($child in $phone, $service) {
+        Assert (($child.args -join '|') -ceq 'service|start' -and [string]$child.env.OPENCODE_DISABLE_FREE_MODELS -ceq $Expected -and !$child.env.OPENCODE_API_KEY) 'phone and schedule use the saved free setting'
+    }
+}
+
+function Check-FreeStart {
+    $install = Install-App 'free start'
+    $null = Install-FakeRuntime $install
+    Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
+    $preset = (Read-Json (Join-Path $install 'profile\providers.json'))[0]
+    $setup = Join-Path $install 'setup.ps1'
+    $settingsFile = Join-Path $env:BUDDY_HOME 'home\buddy-settings.json'
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $capture = Join-Path $temp 'free capture.json'
+    $before = @{}
+    foreach ($name in 'BUDDY_TEST_CAPTURE','BUDDY_TEST_RUN_MODEL','BUDDY_TEST_RUN_STATE','BUDDY_TEST_RUN_EMPTY','BUDDY_TEST_RUN_HANG','BUDDY_TEST_RUN_ERROR','BUDDY_TEST_RUN_FREE_LIMIT','BUDDY_TEST_FREE_CHECK_MS','OPENCODE_API_KEY','OPENCODE_DISABLE_FREE_MODELS','OPENCODE_SERVER_URL','OPENCODE_CONFIG_CONTENT','OPENCODE_CONFIG_DIR','OPENCODE_DB','OPENCODE_TEST_HOME') {
+        $before[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
+    try {
+        $env:BUDDY_TEST_CAPTURE = $capture
+        $env:BUDDY_TEST_RUN_MODEL = 'hy4-flash-free'
+        $env:BUDDY_TEST_RUN_STATE = 'opencode/ignored'
+        $env:OPENCODE_API_KEY = 'inherited'
+        $env:OPENCODE_SERVER_URL = 'inherited'
+        $env:OPENCODE_DISABLE_FREE_MODELS = '1'
+        $out = Invoke-Prompts @('', '', '', '', '', '', '2')
+        Assert-Exit $LASTEXITCODE 0 $out 'Enter starts free'
+        $run = Read-Json "$capture.run"
+        Assert (($run.args -join '|') -ceq 'run|--standalone|Reply with OK.') 'free check lets the installed plugin pick'
+        Assert ($run.env.OPENCODE_CONFIG -eq (Join-Path $install 'search.json') -and !$run.env.OPENCODE_API_KEY -and !$run.env.OPENCODE_DISABLE_FREE_MODELS) 'free check loads installed plugins without inherited restrictions'
+        foreach ($name in 'XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_STATE_HOME','TEMP','TMP','TMPDIR') {
+            Assert ($run.env.$name.StartsWith($run.env.BUDDY_HOME + '\') -and ![IO.Directory]::Exists($run.env.BUDDY_HOME)) "isolated $name"
+        }
+        $settings = Read-Json $settingsFile
+        $json = Read-Json (Join-Path $config 'opencode.json')
+        Assert (!$json.PSObject.Properties['model'] -and !$json.PSObject.Properties['providers']) 'free config defers selection'
+        Assert ($settings.kind -ceq 'opencode-free' -and $settings.provider -ceq "OpenCode's free models" -and $settings.model -ceq 'opencode/hy4-flash-free') 'save actual free model and short name'
+        $notice = $preset.note + " The one buddy starts you on doesn't, OpenCode says."
+        Assert ($out -ccontains $notice -and ($out -join ' ') -notmatch 'PROMPT API key' -and $out -contains 'PROMPT Service [1]') 'default free start and exact preferred notice'
+        Assert ($out -contains 'Windows is checking buddy the first time. This can take half a minute.' -and $out -contains 'Checking that a free model answers. This can take a minute.') 'free first start'
+        Assert (![IO.File]::Exists("$capture.stops")) 'first setup leaves services alone'
+        $out = Invoke-Prompts @('', '4', '', '', '', '2')
+        Assert-Exit $LASTEXITCODE 0 $out 'skip free'
+        Assert ((Test-BuddyFreeSetup $env:BUDDY_HOME) -and (Read-Json $settingsFile).model -ceq 'opencode/hy4-flash-free') 'Skip keeps free'
+        $out = & powershell.exe @psArgs (Join-Path $install 'privacy.ps1') models 1
+        Assert-Exit $LASTEXITCODE 0 $out 'free model list'
+        Assert ($out -contains "* 1  Free, no account and no key - OpenCode's free models") 'models uses short label and name'
+        $env:BUDDY_TEST_RUN_MODEL = $null
+        $env:BUDDY_TEST_RUN_STATE = 'opencode/rotated-free'
+        $out = & pwsh -NoProfile -File $setup -BaseUrl opencode -Model opencode/override -NonInteractive
+        Assert-Exit $LASTEXITCODE 0 $out 'free without key file'
+        Assert ((Read-Json $settingsFile).model -ceq 'opencode/rotated-free' -and $out -ccontains $preset.note -and $out -contains 'The free start picks its own model; choose another with /models in buddy.') 'state fallback and ignored override'
+        $env:BUDDY_TEST_RUN_STATE = $null
+        $out = & powershell.exe @psArgs $setup -BaseUrl opencode -NonInteractive
+        Assert-Exit $LASTEXITCODE 0 $out 'unnamed answer'
+        Assert ((Read-Json $settingsFile).model -ceq $preset.model -and $out -ccontains $preset.note -and $out -cnotcontains $notice) 'unknown model omits assurance'
+        # OpenCode's own words of 2 January 2027, then the same refusal as buddy's add-on words it.
+        $env:BUDDY_TEST_RUN_FREE_LIMIT = 'Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.'
+        $out = & powershell.exe @psArgs $setup -BaseUrl opencode -NonInteractive
+        Assert-Exit $LASTEXITCODE 1 $out 'used-up limit in OpenCode''s words'
+        $limitLine = "OpenCode's free limit is used up for now. It counts everyone on your internet connection."
+        Assert ($out -ccontains $limitLine) 'a used-up limit is not blamed on the internet connection'
+        Assert ((Read-Json "$capture.run-settings").kind -ceq 'opencode-free') 'the check runs as a free setup, so the add-on words the refusal'
+        $env:BUDDY_TEST_RUN_FREE_LIMIT = "You've used up OpenCode's free limit for now. OpenCode says you can try again in about 67 minutes. Or on your PC run buddy --setup to add your own key."
+        $limitLine += ' OpenCode says you can try again in about 67 minutes.'
+        $out = Invoke-Prompts @('', '1', '2', '9', '', '', '', '', '2')
+        Assert-Exit $LASTEXITCODE 0 $out 'retry then return to service menu'
+        Assert (@($out | Where-Object { $_ -ceq $limitLine }).Count -eq 2 -and @($out | Where-Object { $_ -like 'PROMPT Service*' }).Count -eq 2) 'retry reruns and choice two returns'
+        $env:BUDDY_TEST_RUN_FREE_LIMIT = $null
+        $env:BUDDY_TEST_RUN_HANG = '1'
+        $env:BUDDY_TEST_FREE_CHECK_MS = '1200'
+        $out = Invoke-Prompts @('', '3', '', '', '', '', '2')
+        Assert-Exit $LASTEXITCODE 0 $out 'carry on after timeout'
+        Assert ($out -contains "The free model didn't answer within two minutes." -and (Read-Json $settingsFile).model -ceq $preset.model -and $out -cnotcontains $notice) 'timeout fallback'
+        $env:BUDDY_TEST_RUN_HANG = $null
+        $env:BUDDY_TEST_FREE_CHECK_MS = $null
+        $env:BUDDY_TEST_RUN_EMPTY = '1'
+        $out = & powershell.exe @psArgs $setup -SwitchOnly -SwitchPreset $preset.name -NonInteractive
+        Assert-Exit $LASTEXITCODE 1 $out 'empty reply fails switch'
+        Assert ($out -contains "The free model didn't answer. Check your internet connection.") 'empty answer message'
+        $env:BUDDY_TEST_RUN_EMPTY = $null
+        Assert (![IO.File]::Exists("$capture.stops")) 'free to free leaves services alone'
+
+        $state = Join-Path $env:BUDDY_HOME 'home\state\opencode'
+        $null = [IO.Directory]::CreateDirectory($state)
+        [IO.File]::WriteAllText((Join-Path $state 'buddy-free-model.json'), '{"model":"opencode/next-free"}')
+        Check-ServiceFlags ''
+        Assert ((Read-Json $settingsFile).model -ceq $preset.model) 'phone and schedule leave notice pending'
+        $out = & (Join-Path $install 'buddy.cmd')
+        Assert-Exit $LASTEXITCODE 17 $out 'free launch'
+        foreach ($child in (Read-Json "$capture.session"), (Read-Json $capture)) {
+            Assert (!$child.env.OPENCODE_DISABLE_FREE_MODELS -and !$child.env.OPENCODE_API_KEY) "free environment for $($child.args)"
+        }
+        $line = "The free model $($preset.model.Substring(9)) is no longer available, so buddy switched to next-free. This one may keep or learn from what you type, so don't type secrets."
+        Assert ($out -ccontains $line -and (Read-Json $settingsFile).model -ceq 'opencode/next-free') 'launch announces and saves replacement'
+        $out = & (Join-Path $install 'buddy.cmd')
+        Assert-Exit $LASTEXITCODE 17 $out 'second launch'
+        Assert (($out -join ' ') -notmatch 'buddy switched') 'no duplicate notice'
+
+        [IO.File]::WriteAllText((Join-Path $state 'buddy-free-model.json'), '{"model":"opencode/hy4-flash-free"}')
+        $out = & powershell.exe @psArgs (Join-Path $install 'privacy.ps1') sync-free-model
+        Assert ($out -ccontains 'The free model next-free is no longer available, so buddy switched to hy4-flash-free.') 'preferred switch omits warning'
+
+        $keyFile = Join-Path $temp 'fixture provider key'
+        [IO.File]::WriteAllText($keyFile, $key)
+        foreach ($name in 'OPENCODE_CONFIG_CONTENT','OPENCODE_CONFIG_DIR','OPENCODE_DB','OPENCODE_TEST_HOME') {
+            [Environment]::SetEnvironmentVariable($name, 'inherited', 'Process')
+        }
+        foreach ($pass in 1, 2) {
+            $out = & powershell.exe @psArgs $setup -BaseUrl $url -Model fixture-chat -KeyFile $keyFile -Level ask -NonInteractive
+            Assert-Exit $LASTEXITCODE 0 $out "keyed setup $pass"
+            Assert ([IO.File]::ReadAllLines("$capture.stops").Count -eq 1) 'only free to key stopped a service'
+        }
+        Check-ServiceFlags '1'
+        $out = & (Join-Path $install 'buddy.cmd')
+        Assert-Exit $LASTEXITCODE 17 $out 'keyed window'
+        Assert ((Read-Json $capture).env.OPENCODE_DISABLE_FREE_MODELS -ceq '1') 'keyed launch disables free choices'
+        [IO.File]::Delete($capture)
+        $out = & powershell.exe @psArgs (Join-Path $install 'privacy.ps1') models 1
+        Assert-Exit $LASTEXITCODE 0 $out 'switch to free'
+        $again = Read-Json $capture
+        Assert (($again.args -join '|') -ceq 'service|start' -and !$again.env.OPENCODE_DISABLE_FREE_MODELS) 'the phone, check-ins and an open window get their service back after a switch'
+        Assert (!$again.env.BUDDY_API_KEY) 'a saved key is not handed to the free service'
+        $out = & (Join-Path $install 'buddy.cmd')
+        Assert-Exit $LASTEXITCODE 17 $out 'free window with a saved key'
+        Assert (!(Read-Json $capture).env.BUDDY_API_KEY) 'a saved key is not handed to the free window'
+        $quiet = $env:BUDDY_TEST_CAPTURE
+        $env:BUDDY_TEST_CAPTURE = $null
+        $out = & powershell.exe @psArgs (Join-Path $install 'doctor.ps1')
+        $env:BUDDY_TEST_CAPTURE = $quiet
+        Assert (($out -contains 'OK   Free through OpenCode - no key needed') -and ($out -join ' ') -notmatch 'AI service') 'doctor does not test a saved key against the free start'
+        Assert ((Read-BuddyCredential $config 'provider') -ceq $key -and (Test-BuddyFreeSetup $env:BUDDY_HOME)) 'switch preserves provider key'
+        $stops = [IO.File]::ReadAllLines("$capture.stops")
+        Assert ($stops.Count -eq 2) 'one service stop per transition'
+        $stop = (ConvertFrom-Json -InputObject $stops[1])
+        Assert (($stop.args -join '|') -ceq 'service|stop' -and $stop.env.BUDDY_HOME -eq $env:BUDDY_HOME -and $stop.env.OPENCODE_CONFIG -eq (Join-Path $install 'search.json')) 'stop uses buddy runtime configuration'
+        foreach ($name in 'XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_STATE_HOME') {
+            Assert ($stop.env.$name.StartsWith($env:BUDDY_HOME + '\home\')) "stop isolates $name"
+        }
+        foreach ($name in 'OPENCODE_CONFIG_CONTENT','OPENCODE_CONFIG_DIR','OPENCODE_DB','OPENCODE_TEST_HOME','OPENCODE_SERVER_URL') {
+            Assert (!$stop.env.$name) "stop clears $name"
+        }
+        $out = & powershell.exe @psArgs $setup -BaseUrl $url -Model fixture-chat -KeyFile $keyFile -Level chat -NonInteractive
+        Assert-Exit $LASTEXITCODE 0 $out 'keyed again, chat and search only'
+        $out = & powershell.exe @psArgs $setup -BaseUrl opencode -NonInteractive
+        Assert-Exit $LASTEXITCODE 0 $out 'scripted switch to free'
+        Assert ((Read-Json $settingsFile).level -ceq 'chat') 'a scripted switch keeps the freedom level'
+    } finally {
+        foreach ($name in $before.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name], 'Process') }
+    }
+    Write-Output 'PASS free setup, retry choices, runtime environments and one-time model replacement.'
+}
+
 function Check-SkipSetup {
     $install = Install-App 'skip setup'
     # Use the real shipped presets so the beginner recommendation and Skip index match a clean install.
     Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
     $offset = $requests.Count
-    $out = Invoke-Prompts @('2', '8', '', '', '', '', '')
+    $out = Invoke-Prompts @('2', '9', '', '', '', '', '')
     Assert-Exit $LASTEXITCODE 0 $out 'skip setup'
     $homeDir = Join-Path $env:BUDDY_HOME 'home'
     $configDir = Join-Path $homeDir 'config\opencode'
@@ -106,9 +287,9 @@ function Check-SkipSetup {
     $text = $out -join "`n"
     Assert ($text.Contains('NOTICE: buddy is provided as-is, with no warranty and no liability. You are fully responsible for what you do with it, your AI models, prompts, inputs, outputs and anything else; the author accepts no responsibility (see README and LICENSE). By continuing, you accept this.')) 'setup prints the no-liability notice'
     Assert ($text.Contains('Before you start:') -and $text.Contains('- Your chats are saved on this computer; you choose how long below.') -and $text.Contains('- Messages go to the AI provider you pick; buddy never sees them.')) 'setup prints the before-you-start rundown'
-    Assert ($text.Contains('New to this? Best for beginners: 1 OpenRouter (free models, no card) or 5 dl.new (free DeepSeek, no card). Both start free in under a minute.')) 'beginner recommendation names the starter presets'
+    Assert ($text.Contains('New to this? Pick 1 to start free now, with no account and no key. 2 OpenRouter (free models, no card) and 6 dl.new (free DeepSeek, no card) are free too, with a key from them.')) 'beginner recommendation names the starter presets'
     Assert ($text.Contains('Free tiers are limited: heavy use will hit limits.')) 'free-tier reality check appears before the menu'
-    Assert ($text.Contains("8 Skip for now (I don't have a key yet") -and -not $text.Contains('Refuseless')) 'skip option appears in the service menu without the removed paid preset'
+    Assert ($text.Contains("9 Skip for now (I don't have a key yet") -and -not $text.Contains('Refuseless')) 'skip option appears in the service menu without the removed paid preset'
     Assert ($text.Contains('Chat history is saved on this computer so you can come back to it.') -and $text.Contains('Start Phone buddy automatically when you sign in to Windows?')) 'setup asks about history retention and phone at login'
     Assert ($text.Contains('No API key saved yet. Get a free key from a provider link above, or ask in the DevHub Discord, then run buddy --setup.') -and $text.Contains('What now: type anything to start, or ask "what can I do?" for ideas. Try "sort the files in my work folder into one page", "make me a small program that renames my photos", or "look this up and link your sources".') -and $text.Contains('Type /models to switch models. The Phone buddy icon on your desktop gives a new phone link anytime you need one.') -and $text.Contains('If your phone stops working, just double-click the Phone buddy icon on your desktop for a fresh link.') -and $text.Contains('Starter prompts for Everyday tasks - copy one into buddy:') -and $text.Contains('Plan a cheap weeknight dinner using what I have: <list your ingredients>') -and $text.Contains('Long chats: buddy compacts automatically so they keep working.') -and $text.Contains('Your chats stay on this computer; the AI provider sees messages you send, and buddy never sends them anywhere else.') -and $text.Contains('Having trouble? Ask in the DevHub Discord (a direct line to buddy): https://discord.gg/3uSVKsGfNF') -and $out[-1] -ceq 'All set.') 'skip and post-setup messages'
     Write-Output 'PASS skip for now writes starter config without contacting a provider and prints the beginner guidance.'
@@ -117,12 +298,12 @@ function Check-SkipSetup {
 function Check-BeginnerMode {
     $install = Install-App 'beginner mode'
     Copy-Item -LiteralPath (Join-Path $app 'profile\providers.json') -Destination (Join-Path $install 'profile\providers.json') -Force
-    $out = Invoke-Prompts @('1', '1', '3', '1', '', '2', '4')
+    $out = Invoke-Prompts @('1', '1', '4', '1', '', '2', '4')
     Assert-Exit $LASTEXITCODE 0 $out 'beginner mode setup'
     $text = $out -join "`n"
     Assert ($text.Contains('Setup style:') -and $text.Contains('1 Beginner (recommended) - simple choices, free providers first')) 'setup asks for beginner or advanced style'
     Assert ($text.Contains('What do you mostly want help with?') -and $text.Contains('1 Writing') -and $text.Contains('2 Learning') -and $text.Contains('3 Research') -and $text.Contains('4 Everyday tasks') -and $text.Contains('5 Coding')) 'beginner setup asks what the user mostly wants help with'
-    Assert ($text.Contains('1 OpenRouter (free models, no card)') -and $text.Contains('2 dl.new (free DeepSeek') -and $text.Contains('3 Skip for now')) 'beginner mode shows only the starter providers and Skip'
+    Assert ($text.Contains("1 Start free now - OpenCode's free models, no account, no key") -and $text.Contains('2 OpenRouter (free models, no card)') -and $text.Contains('3 dl.new (free DeepSeek') -and $text.Contains('4 Skip for now')) 'beginner mode shows only the starter providers and Skip'
     Assert (-not $text.Contains('Other (any OpenAI-compatible service)')) 'beginner mode hides custom providers'
     Assert ($text.Contains('1  Chat and search') -and $text.Contains('2  Ask first (the default)') -and -not $text.Contains('Full freedom')) 'beginner mode hides full freedom'
     Assert (-not $text.Contains('Start Phone buddy automatically') -and -not $text.Contains('Web search uses Keenable')) 'beginner mode hides phone-at-login and search-key prompts'
@@ -145,7 +326,7 @@ function Check-BeginnerMode {
     $settingsFile = Join-Path $homeDir 'buddy-settings.json'
     $settings.level = 'full'
     [IO.File]::WriteAllText($settingsFile, (ConvertTo-Json $settings), $utf8)
-    $out = Invoke-Prompts @('', '3', '', '', '', '')
+    $out = Invoke-Prompts @('', '4', '', '', '', '')
     Assert-Exit $LASTEXITCODE 0 $out 'beginner rerun keeps full freedom'
     $rerunText = $out -join "`n"
     $rerunConfig = Read-Json (Join-Path $configDir 'opencode.json')
@@ -367,6 +548,219 @@ function Check-OpenRouterSignIn {
         $listener.Stop()
     }
     Write-Output 'PASS OpenRouter sign-in: local callback server, spare connection tolerated, case-sensitive state check, PKCE verifier exchange and key return.'
+
+    $offset = $requests.Count
+    $providerReplies.Enqueue(@{Status = 500})
+    $providerReplies.Enqueue(@{Status = 500})
+    $retryDriver = Join-Path $temp 'openrouter-retry-driver.ps1'
+    [IO.File]::WriteAllText($retryDriver, @'
+param($AppDir)
+. (Join-Path $AppDir 'secrets.ps1')
+. (Join-Path $AppDir 'setup-lib.ps1')
+. (Join-Path $AppDir 'openrouter.ps1')
+$key = Invoke-BuddyOpenRouterSignIn
+Write-Host "RESULT $key"
+'@, $utf8)
+    $retryAnswers = Join-Path $temp 'openrouter-retry-answers.json'
+    [IO.File]::WriteAllText($retryAnswers, '["1","1","1"]', $utf8)
+    $env:BUDDY_TEST_OPENROUTER_CODE = 'fixture-auth-code'
+    $env:BUDDY_TEST_OPENROUTER_EXCHANGE_ORIGIN = $exchange
+    try {
+        $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') $retryDriver $retryAnswers $app
+    } finally {
+        Remove-Item Env:BUDDY_TEST_OPENROUTER_CODE -ErrorAction SilentlyContinue
+        Remove-Item Env:BUDDY_TEST_OPENROUTER_EXCHANGE_ORIGIN -ErrorAction SilentlyContinue
+    }
+    Assert-Exit $LASTEXITCODE 0 $out 'OpenRouter retry sign-in'
+    $retryText = $out -join "`n"
+    Assert ($retryText.Contains("OpenRouter sign-in didn't finish") -and $retryText.Contains('1 Try again') -and $retryText.Contains('2 Paste an API key instead') -and $retryText.Contains('Signed in with OpenRouter.') -and $retryText.Contains("RESULT $key")) 'a failed OpenRouter sign-in offers Try again and paste, and Try again succeeds'
+    $authRequests = @($requests.ToArray()[$offset..($requests.Count - 1)] | Where-Object { $_.Path -ceq '/api/v1/auth/keys' })
+    Assert ($authRequests.Count -eq 3) 'Try again opens a fresh OpenRouter sign-in each time'
+    Write-Output 'PASS OpenRouter sign-in retries with a fresh sign-in after failure.'
+}
+
+function Check-PhoneSetupAsk {
+    $install = Install-App 'phone ask'
+    $exe = Install-FakeRuntime $install
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $null = [IO.Directory]::CreateDirectory($config)
+    [IO.File]::WriteAllText((Join-Path $config 'opencode.json'), '{}', $utf8)
+    $driver = Join-Path $install 'phone-ask-driver.ps1'
+    [IO.File]::WriteAllText($driver, @'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'logging.ps1')
+. (Join-Path $PSScriptRoot 'setup-lib.ps1')
+$root = $env:BUDDY_HOME
+$serverSetup = $false
+$NonInteractive = $false
+Invoke-PhoneSetup
+'@, $utf8)
+    $answers = Join-Path $temp 'phone ask answers.json'
+    $capture = Join-Path $temp 'phone ask capture.json'
+    $savedCapture = $env:BUDDY_TEST_CAPTURE
+    try {
+        $env:BUDDY_TEST_CAPTURE = $capture
+        [IO.File]::WriteAllText($answers, '["2"]', $utf8)
+        $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') $driver $answers
+        Assert-Exit $LASTEXITCODE 0 $out 'phone setup later'
+        $text = $out -join "`n"
+        Assert ($text.Contains('Set up your phone now?') -and $text.Contains('Your phone then reaches buddy on this PC over the internet, through an encrypted link that only phones you pair can use.') -and $text.Contains('1 Yes') -and $text.Contains('2 Later') -and $text.Contains('PROMPT Phone [1]') -and $text.Contains('You can set up phone buddy later from the Phone buddy icon on your desktop.')) 'setup asks about phone and Later explains how to set it up'
+        Assert (-not [IO.File]::Exists($capture) -and -not $text.Contains('Phone buddy: open the link')) 'Later starts no phone pairing'
+        $marker = Join-Path $env:BUDDY_HOME 'home\first-start'
+        Assert (-not $text.Contains('Windows is checking buddy the first time.') -and -not [IO.File]::Exists($marker)) 'Later leaves the first-start message and marker unwritten'
+        [IO.File]::WriteAllText($answers, '[""]', $utf8)
+        $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') $driver $answers
+        Assert-Exit $LASTEXITCODE 0 $out 'phone setup Enter'
+        $text = $out -join "`n"
+        Assert ($text.Contains('PROMPT Phone [1]') -and (Read-Json $capture).args -contains 'pair') 'Enter accepts phone setup and pairs'
+        Assert ($text.Contains('Windows is checking buddy the first time. This can take half a minute.') -and [IO.File]::Exists($marker)) 'the next real start prints the first-start message'
+        Assert ($text.Contains('Making a link for your phone. This can take a minute or two.')) 'phone pairing says it is making a link before waiting'
+        $out = & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') $driver $answers
+        Assert (-not (($out -join "`n").Contains('Windows is checking buddy the first time.'))) 'first-start message appears only once per installed program'
+
+        # A scripted setup asks nothing, so it never makes a phone link; a phone that was already on gets its service back.
+        $scripted = Join-Path $install 'phone-scripted-driver.ps1'
+        [IO.File]::WriteAllText($scripted, [IO.File]::ReadAllText($driver).Replace('$NonInteractive = $false', '$NonInteractive = $true'), $utf8)
+        [IO.File]::Delete($capture)
+        $phoneOn = Join-Path $env:BUDDY_HOME 'home\phone.json'
+        if ([IO.File]::Exists($phoneOn)) { [IO.File]::Delete($phoneOn) }
+        $out = & powershell.exe @psArgs $scripted
+        Assert-Exit $LASTEXITCODE 0 $out 'scripted setup, phone off'
+        Assert (-not [IO.File]::Exists($capture) -and -not (($out -join "`n").Contains('open the link'))) 'a scripted setup never turns the phone on'
+        [IO.File]::WriteAllText($phoneOn, '{}', $utf8)
+        [IO.File]::WriteAllText($answers, '["2"]', $utf8)
+        foreach ($case in 'scripted', 'Later') {
+            if ([IO.File]::Exists($capture)) { [IO.File]::Delete($capture) }
+            $out = if ($case -ceq 'scripted') { & powershell.exe @psArgs $scripted } else { & powershell.exe @psArgs (Join-Path $fixtures 'prompt-driver.ps1') $driver $answers }
+            Assert-Exit $LASTEXITCODE 0 $out "$case setup, phone on"
+            Assert ([IO.File]::Exists($capture) -and ((Read-Json $capture).args -join ' ') -ceq 'service start') "$case setup gives a phone that is on its service back, without a new link"
+        }
+    } finally {
+        $env:BUDDY_TEST_CAPTURE = $savedCapture
+    }
+    $install = Install-App 'phone first'
+    $exe = Install-FakeRuntime $install
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $null = [IO.Directory]::CreateDirectory($config)
+    [IO.File]::WriteAllText((Join-Path $config 'opencode.json'), '{}', $utf8)
+    $launcher = Join-Path $install 'buddy.cmd'
+    $savedCapture = $env:BUDDY_TEST_CAPTURE
+    try {
+        $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'phone first capture.json'
+        $out = & $launcher --phone
+        Assert-Exit $LASTEXITCODE 0 $out 'phone first start'
+        Assert (($out -join "`n").Contains('Windows is checking buddy the first time. This can take half a minute.')) 'the Phone buddy command prints the first-start message when it runs the program first'
+    } finally {
+        $env:BUDDY_TEST_CAPTURE = $savedCapture
+    }
+    Write-Output 'PASS setup asks before phone setup, Later skips it and Enter starts pairing, with the Windows first-start message once.'
+}
+
+function Check-FirstStartLaunch {
+    $install = Install-App 'first start launch'
+    $exe = Install-FakeRuntime $install
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $null = [IO.Directory]::CreateDirectory($config)
+    [IO.File]::WriteAllText((Join-Path $config 'opencode.json'), '{}', $utf8)
+    $launcher = Join-Path $install 'buddy.cmd'
+    $savedCapture = $env:BUDDY_TEST_CAPTURE
+    $savedSessions = $env:BUDDY_TEST_SESSIONS
+    try {
+        $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'first start capture.json'
+        $env:BUDDY_TEST_SESSIONS = Join-Path $temp 'first start sessions.txt'
+        [IO.File]::WriteAllText($env:BUDDY_TEST_SESSIONS, '', $utf8)
+        $out = & $launcher
+        Assert-Exit $LASTEXITCODE 17 $out 'first start launch'
+        Assert (($out -join "`n").Contains('Windows is checking buddy the first time. This can take half a minute.')) 'opening buddy shows the first-start message'
+        $out = & $launcher
+        Assert-Exit $LASTEXITCODE 17 $out 'second start launch'
+        Assert (-not (($out -join "`n").Contains('Windows is checking buddy the first time.'))) 'opening buddy again does not repeat the first-start message'
+        [IO.File]::SetLastWriteTimeUtc($exe, [IO.File]::GetLastWriteTimeUtc($exe).AddMinutes(1))
+        $out = & $launcher
+        Assert-Exit $LASTEXITCODE 17 $out 'updated program launch'
+        Assert (($out -join "`n").Contains('Windows is checking buddy the first time. This can take half a minute.')) 'an updated installed program shows the first-start message again'
+        $marker = Join-Path $env:BUDDY_HOME 'home\first-start'
+        [IO.File]::Delete($marker)
+        $null = [IO.Directory]::CreateDirectory($marker)
+        $out = & $launcher
+        Assert-Exit $LASTEXITCODE 17 $out 'launch with unwritable first-start marker'
+        Assert (($out -join "`n").Contains('Windows is checking buddy the first time. This can take half a minute.')) 'an unwritable first-start marker does not stop the message or launch'
+    } finally {
+        $env:BUDDY_TEST_CAPTURE = $savedCapture
+        $env:BUDDY_TEST_SESSIONS = $savedSessions
+    }
+    Write-Output 'PASS the first-start message appears once per installed program on Windows and again after an update.'
+}
+
+function Check-PhoneFailures {
+    $install = Install-App 'phone failures'
+    $exe = Install-FakeRuntime $install
+    $config = Join-Path $env:BUDDY_HOME 'home\config\opencode'
+    $null = [IO.Directory]::CreateDirectory($config)
+    [IO.File]::WriteAllText((Join-Path $config 'opencode.json'), '{}', $utf8)
+    $launcher = Join-Path $install 'buddy.cmd'
+    $capture = Join-Path $temp 'phone failures capture.json'
+    $log = Join-Path $env:BUDDY_HOME 'home\logs\buddy.log'
+    $savedCapture = $env:BUDDY_TEST_CAPTURE
+    $savedFail = $env:BUDDY_TEST_PAIR_FAIL
+    $savedHang = $env:BUDDY_TEST_PAIR_HANG
+    $savedTimeout = $env:BUDDY_TEST_PHONE_TIMEOUT
+    $childId = 0
+    try {
+        $env:BUDDY_TEST_CAPTURE = $capture
+        $env:BUDDY_TEST_PAIR_FAIL = '1'
+        $out = & $launcher --phone 2>&1
+        Assert-Exit $LASTEXITCODE 1 $out 'failed phone pairing'
+        $text = $out -join "`n"
+        Assert ($text.Contains("Phone buddy couldn't get a pairing link right now. Check your internet connection, keep this PC on and awake, then try again from the Phone buddy icon on your desktop.")) 'failed pairing shows the plain sentence'
+        Assert (-not $text.Contains('raw pairing output') -and -not $text.Contains('raw pairing stack trace')) 'failed pairing keeps raw program errors off the screen'
+        Assert ([IO.File]::ReadAllText($log).Contains('raw pairing stack trace that must stay hidden')) 'failed pairing writes the raw error to the buddy log'
+        # Both are OpenCode's own refusals, word for word: neither is the person's internet connection.
+        foreach ($case in @(
+            @('ServiceUnavailableError: certificate issuance is busy; try again later', "OpenCode's phone link service is busy right now, so there is no link yet. Nothing is wrong on your side. Try again in a few minutes from the Phone buddy icon on your desktop."),
+            @('RateLimitedError: Too many tunnels created from this address; try again in 12 minutes', "OpenCode's phone link service has made too many links for your internet connection. Try again in 12 minutes from the Phone buddy icon on your desktop.")
+        )) {
+            $env:BUDDY_TEST_PAIR_FAIL = $case[0]
+            $out = & $launcher --phone 2>&1
+            Assert-Exit $LASTEXITCODE 1 $out 'refused phone link'
+            $text = $out -join "`n"
+            Assert ($text.Contains($case[1]) -and -not $text.Contains('Check your internet connection') -and -not $text.Contains('Error:')) "a refused phone link says why: $($case[0])"
+        }
+        $env:BUDDY_TEST_PAIR_FAIL = $null
+        $env:BUDDY_TEST_PAIR_HANG = '1'
+        $env:BUDDY_TEST_PHONE_TIMEOUT = '2'
+        $childFile = $capture + '.child'
+        if ([IO.File]::Exists($childFile)) { [IO.File]::Delete($childFile) }
+        $out = & $launcher --phone 2>&1
+        Assert-Exit $LASTEXITCODE 1 $out 'hung phone pairing'
+        $text = $out -join "`n"
+        Assert ($text.Contains("Phone buddy couldn't get a pairing link right now.") -and -not $text.Contains('raw pairing')) 'timed-out pairing shows the plain sentence and no raw errors'
+        Assert ([IO.File]::Exists($childFile)) 'hung pairing started a child process'
+        $childId = [int]([IO.File]::ReadAllText($childFile).Trim())
+        Start-Sleep -Milliseconds 500
+        Assert (Get-Process -Id $childId -ErrorAction SilentlyContinue) 'timeout leaves the shared service child of the pairing command alive'
+        $pairProcesses = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -match '(?i)(^|[\s"])pair([\s"]|$)' })
+        Assert (-not $pairProcesses.Count) 'timeout stops the pairing command itself'
+        Assert ([IO.File]::ReadAllText($log).Contains('Phone pairing timed out after 2 seconds.')) 'timeout is written to the buddy log'
+        $env:BUDDY_TEST_PAIR_HANG = $null
+        # The phone step prints UTF-8; read it as such, or the drawn code arrives as other characters.
+        $savedOutputEncoding = [Console]::OutputEncoding
+        [Console]::OutputEncoding = $utf8
+        try { $out = & $launcher --phone 2>&1 } finally { [Console]::OutputEncoding = $savedOutputEncoding }
+        Assert-Exit $LASTEXITCODE 0 $out 'working phone pairing'
+        $text = $out -join "`n"
+        Assert (-not $text.Contains('This will expose your OpenCode server to the internet.') -and -not $text.Contains('Traffic is end-to-end encrypted') -and -not $text.Contains('To pair locally instead, run `opencode pair` without the --remote flag.') -and -not $text.Contains('Setting up remote access; this can take a minute...')) 'working pairing hides the program notice and progress lines'
+        Assert ($text.Contains('Pairing detail line that is not known: keep me.') -and $text.Contains('https://example.invalid/auth/connect/fixture-token') -and $text.Contains(([string][char]0x2584))) 'working pairing shows the unknown line, link and drawn code'
+        Assert (@($out | Where-Object { ([string]$_).Trim() -ceq [string][char]0x2502 }).Count -eq 0) 'working pairing leaves no empty frame line behind'
+        Assert (-not [IO.File]::ReadAllText($log).Contains('fixture-token')) 'a working link is never written to the log'
+    } finally {
+        $env:BUDDY_TEST_CAPTURE = $savedCapture
+        $env:BUDDY_TEST_PAIR_FAIL = $savedFail
+        $env:BUDDY_TEST_PAIR_HANG = $savedHang
+        $env:BUDDY_TEST_PHONE_TIMEOUT = $savedTimeout
+        if ($childId) { try { Stop-Process -Id $childId -Force -ErrorAction SilentlyContinue } catch {} }
+    }
+    Write-Output 'PASS failed and timed-out phone pairing hides raw errors, logs them, and ends only the pairing command and its wrapper.'
 }
 
 function Check-Hub {
@@ -963,6 +1357,7 @@ try {
     $env:TEMP = $temp
     $env:TMP = $temp
     $url = 'http://127.0.0.1:0/v1'
+    Check-FreeSetupKind
     Check-PresetAddresses
     $install = Install-App 'launcher'
     # Stop at the first prompt so the menu can be checked without a provider.
@@ -1238,7 +1633,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.16.9') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.17.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -1246,7 +1641,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.16.9')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.17.0')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'
@@ -1542,6 +1937,7 @@ try {
 
     Check-PresetLimits
     Check-KeenableSetup
+    Check-FreeStart
     Check-SkipSetup
     Check-BeginnerMode
     $install = Install-App 'setup'
@@ -1740,19 +2136,25 @@ try {
     $env:BUDDY_TEST_CAPTURE = Join-Path $temp 'auto phone.json'
     $env:BUDDY_TEST_SESSIONS = Join-Path $temp 'sessions.txt'
     $out = & powershell.exe @psArgs (Join-Path $install 'setup.ps1') -BaseUrl $url -Model fixture-chat -KeyFile $keyFile -Level ask -NonInteractive
-    Assert-Exit $LASTEXITCODE 0 $out 'setup auto phone'
+    Assert-Exit $LASTEXITCODE 0 $out 'scripted setup'
+    Assert ($out -ccontains 'All set.' -and -not (($out -join "`n").Contains('open the link')) -and -not [IO.File]::Exists((Join-Path $env:BUDDY_HOME 'home\phone.json'))) 'a scripted setup finishes without turning the phone on'
+    $out = & (Join-Path $install 'buddy.cmd') --phone
+    Assert-Exit $LASTEXITCODE 0 $out 'phone link after a scripted setup'
     $capture = Read-Json $env:BUDDY_TEST_CAPTURE
-    Assert (($capture.args -join '|') -ceq 'pair|--remote|--yes') 'setup pairs the phone automatically'
-    Assert ($capture.env.XDG_CONFIG_HOME -ieq (Join-Path $env:BUDDY_HOME 'home\config') -and $capture.env.OPENCODE_CONFIG -ieq (Join-Path $install 'search.json')) 'setup phone pairing uses the installed environment'
-    Assert ([IO.File]::Exists((Join-Path $env:BUDDY_HOME 'home\phone.json'))) 'setup marks phone access as on'
+    Assert (($capture.args -join '|') -ceq 'pair|--remote|--yes') 'the phone command pairs the phone'
+    Assert ($capture.env.XDG_CONFIG_HOME -ieq (Join-Path $env:BUDDY_HOME 'home\config') -and $capture.env.OPENCODE_CONFIG -ieq (Join-Path $install 'search.json')) 'phone pairing uses the installed environment'
+    Assert ([IO.File]::Exists((Join-Path $env:BUDDY_HOME 'home\phone.json'))) 'the phone command marks phone access as on'
     $phoneText = $out -join "`n"
-    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone. Scan this in the OpenCode app - same chats will appear there. No second setup needed.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token') -and $out -ccontains 'All set.') 'setup shows the pairing link and finishes'
-    Write-Output 'PASS setup automatically starts phone buddy and prints the pairing link.'
+    Assert ($phoneText.Contains('Phone buddy: open the link below (or scan the QR code) in the OpenCode app on your phone. Scan this in the OpenCode app - same chats will appear there. No second setup needed.') -and $phoneText.Contains('https://example.invalid/auth/connect/fixture-token')) 'the phone command shows the pairing link'
+    Write-Output 'PASS a scripted setup leaves the phone off, and the phone command prints the pairing link.'
 
     Check-ServiceModelDefaults
     Check-ServerSetup
     Check-ModelSwitch
     Check-OpenRouterSignIn
+    Check-PhoneSetupAsk
+    Check-FirstStartLaunch
+    Check-PhoneFailures
     Check-Menu
     Check-Hub
     Check-SecurityRecovery

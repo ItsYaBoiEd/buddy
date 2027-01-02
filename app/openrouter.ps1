@@ -141,13 +141,16 @@ function Invoke-BuddyOpenRouterSignIn {
     Write-Host '1 Sign in with OpenRouter (recommended) - opens your browser, you approve, and buddy gets a key for your account'
     Write-Host '2 Paste an API key instead (Advanced)'
     if ((Read-Choice 'OpenRouter key' 2 1) -ne 1) { return '' }
-    try {
-        $key = Get-OpenRouterSignInKey
-        Write-Host 'Signed in with OpenRouter.'
-        return $key
-    } catch {
-        Write-Host "OpenRouter sign-in didn't finish: $($_.Exception.Message)"
-        Write-Host 'You can try again or paste an API key instead.'
-        return ''
+    while ($true) {
+        try {
+            $key = Get-OpenRouterSignInKey
+            Write-Host 'Signed in with OpenRouter.'
+            return $key
+        } catch {
+            Write-Host "OpenRouter sign-in didn't finish: $($_.Exception.Message)"
+            Write-Host '1 Try again'
+            Write-Host '2 Paste an API key instead'
+            if ((Read-Choice 'OpenRouter key' 2 1) -ne 1) { return '' }
+        }
     }
 }

@@ -67,6 +67,13 @@ function Show-PrivacySummary {
         $keyState = if ([IO.File]::Exists($keyPlain)) { 'Saved in key.txt (mode 600)' } else { 'Not set (run buddy --setup)' }
         $searchState = if ([IO.File]::Exists($searchPlain)) { 'Saved in keenable-key.txt (mode 600)' } else { 'Not set (free public search is used)' }
     }
+    if (Test-BuddyFreeSetup $root) {
+        $keyState = 'Not needed on the free start'
+        $savedKeyExists = ($dpapi -and (Read-BuddyCredential $configDir 'provider')) -or [IO.File]::Exists($keyProtected) -or [IO.File]::Exists($keyPlain)
+        if ($savedKeyExists) {
+            $keyState = 'Not needed on the free start (your saved key stays stored, unused)'
+        }
+    }
     $phoneOn = [IO.File]::Exists([IO.Path]::Combine($root, 'home', 'phone.json'))
     $beginner = if ($settings.Contains('beginnerMode') -and $settings.beginnerMode) { $true } else { $false }
     Write-Host "buddy data folder: $root"
@@ -109,6 +116,15 @@ function Show-PrivacySummary {
 }
 
 switch ($actionName) {
+    'runtime-env' {
+        $lines = if (Test-BuddyFreeSetup $root) { 'unset OPENCODE_DISABLE_FREE_MODELS OPENCODE_API_KEY' } else { "export OPENCODE_DISABLE_FREE_MODELS=1`nunset OPENCODE_API_KEY" }
+        if ($Extra) { [IO.File]::WriteAllText($Extra, $lines + "`n") } else { Write-Output $lines }
+        exit 0
+    }
+    'sync-free-model' {
+        Sync-BuddyFreeModel -Root $root -AppDir $PSScriptRoot
+        exit 0
+    }
     'retention' {
         $stage = ([string]$Extra).ToLowerInvariant()
         if ($stage -notin 'before', 'after') { $stage = 'before' }

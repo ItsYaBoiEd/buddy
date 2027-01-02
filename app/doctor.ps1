@@ -18,6 +18,7 @@ function Report-Check([string]$Label, [bool]$Good, [string]$Fix) {
 $exe = Get-BuddyRuntimeExe $root
 Report-Check 'buddy runtime is installed' ([IO.File]::Exists($exe)) 'Run the install line again.'
 Report-Check 'buddy setup is saved' ([IO.File]::Exists([IO.Path]::Combine($configDir, 'opencode.json'))) 'Run buddy --setup.'
+$isFreeSetup = Test-BuddyFreeSetup $root
 $hasKey = $false
 if (Test-BuddyDpapi) {
     try { $hasKey = [bool](Read-BuddyStoredKey $configDir 'provider') } catch {
@@ -28,14 +29,15 @@ if (Test-BuddyDpapi) {
     $keyFile = [IO.Path]::Combine($configDir, 'key.txt')
     if ([IO.File]::Exists($keyFile)) { $hasKey = -not [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($keyFile)) }
 }
-Report-Check 'AI provider key is saved' $hasKey 'Run buddy --setup to add your key.'
+if ($isFreeSetup) { Report-Check 'Free through OpenCode - no key needed' $true '' }
+else { Report-Check 'AI provider key is saved' $hasKey 'Run buddy --setup to add your key.' }
 Report-Check "buddy folder exists" ([IO.Directory]::Exists($root)) 'Run the install line again.'
 $settings = Read-BuddySettings $root
 $provider = if ($settings.Contains('provider')) { [string]$settings.provider } else { '' }
 $model = if ($settings.Contains('model')) { [string]$settings.model } else { '' }
 $baseUrl = if ($settings.Contains('baseURL')) { [string]$settings.baseURL } else { '' }
 if ($provider -or $model) { Write-Host "Model: $provider$(if ($model) { " - $model" })" }
-if ($hasKey -and $baseUrl -and -not ($env:BUDDY_TEST_CAPTURE -or $env:BUDDY_DISABLE_STATUS_CHECK -or $env:BUDDY_NONINTERACTIVE)) {
+if (-not $isFreeSetup -and $hasKey -and $baseUrl -and -not ($env:BUDDY_TEST_CAPTURE -or $env:BUDDY_DISABLE_STATUS_CHECK -or $env:BUDDY_NONINTERACTIVE)) {
     $liveKey = $env:BUDDY_API_KEY
     if (-not $liveKey) {
         $keyFile = [IO.Path]::Combine($configDir, 'key.txt')
@@ -73,7 +75,8 @@ try {
 $usage = Get-BuddyUsageCache $root
 if ($usage) {
     if ($usage.ContainsKey('status') -and [int]$usage.status -eq 429) {
-        Write-Host 'INFO Free limit was hit on your last request - run buddy --models to switch free provider, or buddy --status.'
+        if ($isFreeSetup) { Write-Host 'INFO Free limit was hit on your last request - wait a bit, or run buddy --setup to choose another service or add your own key.' }
+        else { Write-Host 'INFO Free limit was hit on your last request - run buddy --models to switch free provider, or buddy --status.' }
     } elseif ($usage.ContainsKey('remainingRequests') -and $null -ne $usage.remainingRequests -and [double]$usage.remainingRequests -le 5) {
         Write-Host "INFO Free requests low: about $([Math]::Floor([double]$usage.remainingRequests)) left on this model - run buddy --models to switch."
     }

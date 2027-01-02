@@ -35,7 +35,7 @@ function Initialize-BuddyRuntimeEnv([string]$Root) {
     $env:OPENCODE_CONFIG_PROJECT_DISABLE = '1'
     $env:OPENCODE_DISABLE_CLAUDE_CODE = '1'
     $env:OPENCODE_DISABLE_AUTOUPDATE = '1'
-    $env:OPENCODE_DISABLE_FREE_MODELS = '1'
+    Set-BuddyOpenCodeEnvironment $Root
     if ($server) { $env:TMPDIR = [IO.Path]::Combine($homeDir, 'tmp') }
     else { $env:TEMP = [IO.Path]::Combine($homeDir, 'tmp'); $env:TMP = $env:TEMP }
     New-BuddyPrivateDirectory $Root
@@ -169,7 +169,7 @@ function Invoke-BuddyOpenCode([string]$Root, [string[]]$Arguments) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.16.9'
+    return '0.17.0'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {
@@ -261,6 +261,7 @@ function Write-BuddyServiceScript([string]$Root) {
     $qSearch = & $quote ([IO.Path]::Combine($Root, 'app', 'search.json'))
     $qWork = & $quote $work
     $qExe = & $quote ([IO.Path]::Combine($Root, 'runtime', 'opencode'))
+    $envLines = if (Test-BuddyFreeSetup $Root) { @('unset OPENCODE_DISABLE_FREE_MODELS OPENCODE_API_KEY') } else { @('export OPENCODE_DISABLE_FREE_MODELS=1', 'unset OPENCODE_API_KEY') }
     $lines = @(
         '#!/bin/sh',
         'umask 077',
@@ -273,8 +274,8 @@ function Write-BuddyServiceScript([string]$Root) {
         ('export OPENCODE_CONFIG=' + $qSearch),
         'export OPENCODE_CONFIG_PROJECT_DISABLE=1',
         'export OPENCODE_DISABLE_CLAUDE_CODE=1',
-        'export OPENCODE_DISABLE_AUTOUPDATE=1',
-        'export OPENCODE_DISABLE_FREE_MODELS=1',
+        'export OPENCODE_DISABLE_AUTOUPDATE=1'
+    ) + $envLines + @(
         ('mkdir -p "$XDG_CONFIG_HOME/opencode" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$TMPDIR" ' + $qWork),
         ('cd ' + $qWork),
         ('exec ' + $qExe + ' serve --service')

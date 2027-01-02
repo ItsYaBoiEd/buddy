@@ -1,11 +1,18 @@
 # User-facing command implementations called by privacy.ps1.
 function Invoke-BuddySwitchToPreset {
-    param([string]$PresetName, [string]$AppDir, [bool]$ServerSetup)
+    param([string]$PresetName, [string]$Root, [string]$AppDir, [bool]$ServerSetup)
     $shell = (Get-Process -Id $PID).Path
     $setup = Join-Path $AppDir 'setup.ps1'
     if ($ServerSetup) { & $shell -NoProfile -File $setup -SwitchPreset $PresetName -SwitchOnly | Out-Host }
     else { & $shell -NoProfile -ExecutionPolicy Bypass -File $setup -SwitchPreset $PresetName -SwitchOnly | Out-Host }
-    return $LASTEXITCODE
+    $code = $LASTEXITCODE
+    # A switch stops the shared service; the phone, scheduled check-ins and an open window need it back.
+    if ($code -eq 0) {
+        $phone = Join-Path $AppDir 'phone.ps1'
+        if ($ServerSetup) { $null = & $shell -NoProfile -File $phone -Root $Root -Start }
+        else { $null = & $shell -NoProfile -ExecutionPolicy Bypass -File $phone -Root $Root -Start }
+    }
+    return $code
 }
 
 function Invoke-BuddyModelsAction {
@@ -20,7 +27,8 @@ function Invoke-BuddyModelsAction {
         $preset = $presets[$i]
         $label = Get-BuddyModelLabel ([string]$preset.baseURL)
         $mark = if ([string]$preset.baseURL -ieq $currentUrl) { '* ' } else { '  ' }
-        Write-Host ("{0}{1}  {2} - {3}" -f $mark, ($i + 1), $label, $preset.name)
+        $name = if ($preset.shortName) { $preset.shortName } else { $preset.name }
+        Write-Host ("{0}{1}  {2} - {3}" -f $mark, ($i + 1), $label, $name)
     }
     if ($currentUrl -and -not ($presets | Where-Object { [string]$_.baseURL -ieq $currentUrl })) {
         Write-Host "*   $(Get-BuddyModelLabel $currentUrl) - $currentProvider ($currentModel)"
@@ -38,7 +46,7 @@ function Invoke-BuddyModelsAction {
         if ([int]::TryParse($pick, [ref]$number) -and $number -ge 1 -and $number -le $presets.Count) {
             $selected = $presets[$number - 1]
         } else {
-            foreach ($preset in $presets) { if ([string]$preset.name -ieq $pick) { $selected = $preset; break } }
+            foreach ($preset in $presets) { if ($pick -in $preset.name, $preset.shortName) { $selected = $preset; break } }
         }
         if (-not $selected) {
             Write-Host "Pick a number from 1 to $($presets.Count), or a preset name."
@@ -49,7 +57,7 @@ function Invoke-BuddyModelsAction {
             return 0
         }
         Write-Host "Switching to $($selected.name) ($([string]$selected.baseURL))..."
-        $code = Invoke-BuddySwitchToPreset -PresetName ([string]$selected.name) -AppDir $AppDir -ServerSetup $ServerSetup
+        $code = Invoke-BuddySwitchToPreset -PresetName ([string]$selected.name) -Root $Root -AppDir $AppDir -ServerSetup $ServerSetup
         return $code
     }
     Write-Host 'Switch inside buddy with /models, or run buddy --models to pick another provider here (no JSON editing).'
@@ -128,7 +136,7 @@ function Invoke-BuddyStatusAction {
                     return 0
                 }
                 Write-Host "Switching to $($target.name)..."
-                $code = Invoke-BuddySwitchToPreset -PresetName ([string]$target.name) -AppDir $AppDir -ServerSetup $ServerSetup
+                $code = Invoke-BuddySwitchToPreset -PresetName ([string]$target.name) -Root $Root -AppDir $AppDir -ServerSetup $ServerSetup
                 return $code
             }
         }
@@ -158,7 +166,7 @@ function Invoke-BuddyStatusAction {
     if (-not $phone.On) { Write-Host 'Phone buddy: off. Run buddy --phone to get a new phone link.' }
     elseif ($phone.Listening) { Write-Host "Phone buddy: on and answering (port $($phone.Port)). Keep this PC on, awake and online while you use your phone." }
     else { Write-Host 'Phone buddy: on, but the background service is not answering. Keep this PC on and awake, or run buddy --phone start. Double-click the Phone buddy icon on your desktop for a fresh link.' }
-    $keyState = if ($env:BUDDY_API_KEY -or [IO.File]::Exists((Join-Path $ConfigDir 'key.txt'))) { 'saved' } else { 'not set' }
+    $keyState = if (Test-BuddyFreeSetup $Root) { 'not needed (free through OpenCode)' } elseif ($env:BUDDY_API_KEY -or [IO.File]::Exists((Join-Path $ConfigDir 'key.txt'))) { 'saved' } else { 'not set' }
     Write-Host "AI key: $keyState."
     Write-Host 'Next: buddy --models switches provider/model, buddy --setup changes your key or plan, buddy --examples shows starter prompts, buddy --doctor checks everything.'
 }

@@ -8,6 +8,40 @@ const friendlyBro = "BRO. We burned through the whole fuckin' thing. We're broke
 const friendlyBroSoft = "Alright bro, we've used up the free requests on this one. On your PC run buddy --models to switch to another free model, or buddy --setup to add another provider or paid key."
 const serverError = ["server_error", "service_error", "The AI service had a problem on its side. Wait a minute and try again. If it keeps happening, on your PC run buddy --models to switch provider, or buddy --status.", "Their server's on its ass, bro. Not us. We're beautiful. Give it a minute, or on your PC run buddy --models to switch provider.", "The AI service is having a moment on their side, bro. Give it a minute, or on your PC run buddy --models to switch provider."]
 
+const freeExceeded = /free usage (limit|exceeded)|subscribe to (opencode )?go/i
+const freeRefused = [
+  "OpenCode turned that request down. Its free models change: type /models in buddy to pick another one, or on your PC run buddy --setup to add your own key.",
+  "Bro, OpenCode said no to that one. Type /models and pick another free model, or on your PC run buddy --setup and put your own key in.",
+]
+const freeGone = [
+  "That free model isn't available right now. OpenCode changes its free models: type /models in buddy to pick another one.",
+  "That free model's gone, bro. OpenCode rotates them. Type /models and pick another one.",
+]
+
+// OpenCode's refusal says in how many seconds the limit ends. setup reads "about <number> <unit>" back.
+function freeLimit(seconds) {
+  let wait = ""
+  if (Number.isFinite(seconds) && seconds > 0) {
+    const minutes = Math.ceil(seconds / 60)
+    if (minutes < 120) wait = `about ${minutes} ${minutes === 1 ? "minute" : "minutes"}`
+    else if (minutes < 48 * 60) wait = `about ${Math.ceil(minutes / 60)} hours`
+    else wait = `about ${Math.ceil(minutes / 1440)} days`
+  }
+  const again = wait ? `OpenCode says you can try again in ${wait}` : "Wait a bit and try again"
+  return personalityMessage(
+    `You've used up OpenCode's free limit for now. ${again}. Or on your PC run buddy --setup to add your own key.`,
+    `BRO. We burned through the whole fuckin' free limit. ${wait ? `It's back in ${wait}` : "Wait a bit"}, or on your PC run buddy --setup and put your own key in.`,
+    `Alright bro, that's OpenCode's free limit for now. ${again}. Or on your PC run buddy --setup to add your own key.`,
+  )
+}
+
+function freeClose(remaining) {
+  return personalityMessage(
+    `Heads up: you're close to OpenCode's free limit (about ${remaining} requests left). When it runs out, wait a bit, or on your PC run buddy --setup to add your own key.`,
+    `Heads up bro: about ${remaining} free requests left. When they're gone, wait a bit, or on your PC run buddy --setup and put your own key in.`,
+  )
+}
+
 function isRateLimit(status, message) {
   return status === 429 || /rate.?limit|too many requests|quota|insufficient.?quota/i.test(message || "")
 }
@@ -91,7 +125,17 @@ function addHost(hosts, base) {
   }
 }
 
-function providerHosts() {
+function readSettings() {
+  try {
+    const file = settingsFile()
+    if (file) return JSON.parse(readFileSync(file, "utf8"))
+  } catch (error) {
+    if (error?.code !== "ENOENT") logBuddy("WARN", "buddy-ratelimit reading the fallback provider host from buddy-settings.json", error)
+  }
+}
+
+function providerHosts(settings) {
+  if (settings?.kind === "opencode-free") return new Set(["opencode.ai"])
   const hosts = new Set()
   const configDir = process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "opencode") : ""
   if (configDir) {
@@ -107,15 +151,7 @@ function providerHosts() {
   }
   if (hosts.size === 0) {
     // User edits can leave opencode.json unreadable; setup's saved provider URL is still a safe host to translate.
-    try {
-      const file = settingsFile()
-      if (file) {
-        const settings = JSON.parse(readFileSync(file, "utf8"))
-        addHost(hosts, settings?.baseURL)
-      }
-    } catch (error) {
-      if (error?.code !== "ENOENT") logBuddy("WARN", "buddy-ratelimit reading the fallback provider host from buddy-settings.json", error)
-    }
+    addHost(hosts, settings?.baseURL)
   }
   return hosts
 }
@@ -166,7 +202,9 @@ export default {
           logBuddy("DEBUG", "buddy-ratelimit parsing the request URL", error)
           return
         }
-        const allowedHosts = providerHosts()
+        const settings = readSettings()
+        const free = settings?.kind === "opencode-free"
+        const allowedHosts = providerHosts(settings)
         const finalHost = responseHost(response)
         if (allowedHosts.size === 0 || (!allowedHosts.has(host) && !(finalHost && allowedHosts.has(finalHost)))) return
         const headers = response.headers
@@ -184,7 +222,7 @@ export default {
             try {
               await ctx.session.synthetic({
                 sessionID: event.sessionID,
-                text: personalityMessage(
+                text: free ? freeClose(Math.floor(remaining)) : personalityMessage(
                   `Heads up: you're close to the free limit (about ${Math.floor(remaining)} requests left on this model). Type /models in buddy to switch models, or on your PC run buddy --models or buddy --status.`,
                   `Heads up bro: you're running low on free requests (about ${Math.floor(remaining)} left on this model). Type /models in buddy to switch models, or on your PC run buddy --models or buddy --status.`,
                 ),
@@ -195,27 +233,38 @@ export default {
           }
           return
         }
-        if (status === 429) {
+        let text = ""
+        if (status === 400 || status === 404 || (free && status >= 400 && status !== 429 && status !== 402)) {
+          try { text = await response.clone().text() } catch (error) {
+            logBuddy("DEBUG", "buddy-ratelimit reading the provider error body", error)
+          }
+        }
+        if (status === 429 || (free && (status === 402 || freeExceeded.test(text)))) {
           recordUsage({
-            host: requestHost(event), status,
+            host: requestHost(event), status: 429,
             remainingRequests: headerNumber(headers, ["x-ratelimit-remaining-requests", "x-ratelimit-remaining"]),
             limitRequests: headerNumber(headers, ["x-ratelimit-limit-requests", "x-ratelimit-limit"]),
             resetRequests: headerText(headers, ["x-ratelimit-reset-requests", "x-ratelimit-reset"]),
           })
-          replaceBody(event, 429, "rate_limit_error", "rate_limit_exceeded", personalityMessage(friendly, friendlyBro, friendlyBroSoft))
+          const message = free ? freeLimit(headerNumber(headers, ["retry-after"])) : personalityMessage(friendly, friendlyBro, friendlyBroSoft)
+          replaceBody(event, 429, "rate_limit_error", "rate_limit_exceeded", message)
           return
         }
         const known = translations.get(status)
         if (known) {
+          if (free && (status === 401 || status === 403)) {
+            replaceBody(event, status, known[0], known[1], personalityMessage(...freeRefused))
+            return
+          }
           replaceBody(event, status, known[0], known[1], known[3] ? personalityMessage(known[2], known[3], known[4]) : personalityMessage(known[2], known[2]))
           return
         }
         if (status === 400 || status === 404) {
-          let text = ""
-          try { text = await response.clone().text() } catch (error) {
-            logBuddy("DEBUG", "buddy-ratelimit reading the provider error body", error)
-          }
           if (status === 404 && /model|not found|no endpoints|does not exist/i.test(text)) {
+            if (free) {
+              replaceBody(event, 404, "model_not_found", "model_not_found", personalityMessage(...freeGone))
+              return
+            }
             replaceBody(event, 404, "model_not_found", "model_not_found", personalityMessage("That model isn't available with this provider right now. On your PC run buddy --models to switch to another free model, or buddy --setup to check your provider.", "That model's not here, bro. buddy --models to pick another one.", "That model's not available on this provider, bro. Run buddy --models to pick another one."))
           } else if (status === 400 && /context.?length|maximum context|too many tokens|context_length_exceeded|prompt is too long|input is too long/i.test(text)) {
             replaceBody(event, 400, "invalid_request_error", "context_length_exceeded", personalityMessage("This chat is too long for this model. Start a new chat with /new, or switch to another model with /models. On your PC, buddy --models shows other free options.", "Bro I don't even remember how this started. /new. Clean slate. I love you.", "Bro, this chat's got too long for this model. Start a new chat with /new, or switch to another model with /models."))
@@ -229,6 +278,14 @@ export default {
       try {
         const status = event.error?.status
         const message = `${event.error?.type ?? ""} ${event.error?.message ?? ""}`
+        if (event.error && readSettings()?.kind === "opencode-free") {
+          const limit = isRateLimit(status, message) || freeExceeded.test(message) || status === 402
+          if (limit || status === 401 || status === 403) {
+            event.decision = { retry: false }
+            event.error.message = limit ? freeLimit(event.error.retryAfterMs / 1000) : personalityMessage(...freeRefused)
+            return
+          }
+        }
         if (isRateLimit(status, message)) { event.decision = { retry: false }; return }
         if (status === 401 || status === 403 || status === 402) {
           if (event.error && typeof event.error.message === "string") {

@@ -56,6 +56,7 @@ function Invoke-BuddyOpenCodeApi([string]$Root, [string]$Method, [string]$Path, 
 function Start-BuddyAutomationService([string]$Root) {
     $exe = Get-BuddyRuntimeExe $Root
     if (-not [IO.File]::Exists($exe)) { throw 'buddy runtime is missing.' }
+    Set-BuddyOpenCodeEnvironment $Root
     # Redirect to a file so a detached service never keeps a caller's output pipe open.
     $logDir = [IO.Path]::Combine($Root, 'home', 'logs')
     New-BuddyPrivateDirectory $logDir

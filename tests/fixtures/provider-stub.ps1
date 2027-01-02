@@ -45,7 +45,13 @@ while ($true) {
         $type = 'application/json'
         $retryHeader = ''
         if ($method -ceq 'POST' -and $path -ceq '/api/v1/auth/keys') {
-            $content = ConvertTo-Json @{ key = $ValidKey } -Compress
+            if ($Replies.TryDequeue([ref]$reply)) {
+                $status = $reply.Status
+                if ($status -ge 400) { $content = '{"error":{"message":"Fixture provider error."}}' }
+                else { $content = ConvertTo-Json @{ key = $ValidKey } -Compress }
+            } else {
+                $content = ConvertTo-Json @{ key = $ValidKey } -Compress
+            }
         } elseif (-not $valid) {
             $status = 401
             $content = '{"error":{"message":"The supplied key is invalid."}}'
