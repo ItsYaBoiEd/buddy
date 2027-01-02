@@ -265,7 +265,7 @@ try {
                     if ($text -cmatch 'RateLimitedError: [^\r\n]*try again in (a minute|\d+ minutes)') {
                         $refusal = "OpenCode's phone link service has made too many links for your internet connection. Try again in $($Matches[1])"
                     } elseif ($text -cmatch 'ServiceUnavailableError: ') {
-                        $refusal = "OpenCode's phone link service is busy right now, so there is no link yet. Nothing is wrong on your side. Try again in a few minutes"
+                        $refusal = "OpenCode's phone link service is busy right now, so there is no link yet. Nothing is wrong on your side. Try again later"
                     }
                     $streamName = if ($file -eq $pairOut) { 'output' } else { 'error output' }
                     $reason = if ($timedOut) { "timed out after $timeoutSeconds seconds" } else { "exited $code" }
@@ -287,6 +287,8 @@ try {
 }
 if ($timedOut) {
     Write-BuddyLog -Message "Phone pairing timed out after $timeoutSeconds seconds." -Level 'ERROR' -Root $root
+    # When their service is overloaded it accepts the link and then never finishes it.
+    if (-not $refusal) { $refusal = "OpenCode's phone link service didn't finish your link in time. That is usually their service, not your PC or your internet. Try again later" }
 }
 if ($code -ne 0) {
     if ($refusal) {

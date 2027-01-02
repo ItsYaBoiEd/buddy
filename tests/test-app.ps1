@@ -717,7 +717,7 @@ function Check-PhoneFailures {
         Assert ([IO.File]::ReadAllText($log).Contains('raw pairing stack trace that must stay hidden')) 'failed pairing writes the raw error to the buddy log'
         # Both are OpenCode's own refusals, word for word: neither is the person's internet connection.
         foreach ($case in @(
-            @('ServiceUnavailableError: certificate issuance is busy; try again later', "OpenCode's phone link service is busy right now, so there is no link yet. Nothing is wrong on your side. Try again in a few minutes from the Phone buddy icon on your desktop."),
+            @('ServiceUnavailableError: certificate issuance is busy; try again later', "OpenCode's phone link service is busy right now, so there is no link yet. Nothing is wrong on your side. Try again later from the Phone buddy icon on your desktop."),
             @('RateLimitedError: Too many tunnels created from this address; try again in 12 minutes', "OpenCode's phone link service has made too many links for your internet connection. Try again in 12 minutes from the Phone buddy icon on your desktop.")
         )) {
             $env:BUDDY_TEST_PAIR_FAIL = $case[0]
@@ -734,7 +734,7 @@ function Check-PhoneFailures {
         $out = & $launcher --phone 2>&1
         Assert-Exit $LASTEXITCODE 1 $out 'hung phone pairing'
         $text = $out -join "`n"
-        Assert ($text.Contains("Phone buddy couldn't get a pairing link right now.") -and -not $text.Contains('raw pairing')) 'timed-out pairing shows the plain sentence and no raw errors'
+        Assert ($text.Contains("OpenCode's phone link service didn't finish your link in time. That is usually their service, not your PC or your internet. Try again later from the Phone buddy icon on your desktop.") -and -not $text.Contains('Check your internet connection') -and -not $text.Contains('raw pairing')) 'timed-out pairing names the link service, not the internet connection, and shows no raw errors'
         Assert ([IO.File]::Exists($childFile)) 'hung pairing started a child process'
         $childId = [int]([IO.File]::ReadAllText($childFile).Trim())
         Start-Sleep -Milliseconds 500
@@ -1633,7 +1633,7 @@ try {
     $out = & (Join-Path $install 'buddy.cmd') --version
     Assert-Exit $LASTEXITCODE 0 $out 'version command'
     $versionText = $out -join "`n"
-    Assert ($versionText.Contains('buddy 0.17.0') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
+    Assert ($versionText.Contains('buddy 0.17.1') -and $versionText.Contains('Could not check for updates right now.')) '--version prints the local version from version.txt'
     $env:BUDDY_DISABLE_UPDATE_CHECK = $null
     $savedCapture = $env:BUDDY_TEST_CAPTURE
     try {
@@ -1641,7 +1641,7 @@ try {
         $updateCache = Join-Path $env:BUDDY_HOME 'home\update-check.json'
         [IO.File]::WriteAllText($updateCache, (ConvertTo-Json @{ checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = '9.9.9' }), $utf8)
         $notice = Get-BuddyUpdateNotice $env:BUDDY_HOME
-        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.17.0')) 'cached newer release produces the launch update notice'
+        Assert ($notice.Contains('v9.9.9') -and $notice.Contains('v0.17.1')) 'cached newer release produces the launch update notice'
         [IO.File]::Delete($updateCache)
         $env:BUDDY_DISABLE_UPDATE_CHECK = '1'
         Assert ((Get-BuddyUpdateNotice $env:BUDDY_HOME) -ceq '') 'update notice is skipped when disabled'

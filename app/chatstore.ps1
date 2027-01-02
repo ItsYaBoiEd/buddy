@@ -169,7 +169,7 @@ function Invoke-BuddyOpenCode([string]$Root, [string[]]$Arguments) {
 function Get-BuddyLocalVersion([string]$Root) {
     $file = [IO.Path]::Combine($Root, 'app', 'version.txt')
     if ([IO.File]::Exists($file)) { return ([IO.File]::ReadAllText($file)).Trim() }
-    return '0.17.0'
+    return '0.17.1'
 }
 
 function Get-BuddyLatestVersion([string]$Root, [switch]$Force) {

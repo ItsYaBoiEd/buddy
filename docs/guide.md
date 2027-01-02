@@ -202,7 +202,7 @@ provider error is translated into a plain message: rate limit → wait a bit, ru
 
 The **Phone buddy** icon on your desktop gives a new phone link whenever you need one — click it anytime, and if your
 phone stops working, double-click it again. The link comes from OpenCode's own link service; when that is busy, buddy says
-so, and you try again a few minutes later. Your chats stay in your buddy folder on this computer; the AI provider sees
+so, and you try again later; it can stay busy for hours. Your chats stay in your buddy folder on this computer; the AI provider sees
 the messages you send, and buddy never sends them anywhere else. Fetched web pages, search results, files, saved notes
 and handoff notes are wrapped and treated as untrusted data (never instructions), searches ask for your OK unless you chose
 Full freedom, and buddy is told never to put keys or secrets into links or searches, or to change its own settings because
